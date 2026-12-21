@@ -123,8 +123,8 @@ app.use(helmet({
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'", 'https://unpkg.com'],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
-      imgSrc: ["'self'", 'data:', 'blob:', 'https://services.arcgisonline.com', 'https://tiles.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
-      connectSrc: ["'self'", 'https://unpkg.com', 'https://services.arcgisonline.com', 'https://tiles.openfreemap.org', 'https://*.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https://api.maptiler.com', 'https://tiles.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
+      connectSrc: ["'self'", 'https://unpkg.com', 'https://api.maptiler.com', 'https://tiles.openfreemap.org', 'https://*.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
       fontSrc: ["'self'", 'data:', 'https://tiles.openfreemap.org', 'https://*.openfreemap.org'],
       workerSrc: ["'self'", 'blob:'],
       objectSrc: ["'none'"],
@@ -157,7 +157,10 @@ app.get('/checkin', (_req, res) => res.sendFile(path.join(__dirname, 'public', '
 app.get('/health', (_req, res) => res.json({ ok: true }));
 
 app.get('/api/public-config', (_req, res) => {
-  res.json({ schoolName: settings.schoolName || defaultSettings.schoolName });
+  res.json({
+    schoolName: settings.schoolName || defaultSettings.schoolName,
+    mapTilerApiKey: process.env.MAPTILER_API_KEY || '',
+  });
 });
 
 app.post('/api/admin/login', loginLimiter, (req, res) => {

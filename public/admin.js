@@ -207,18 +207,19 @@ function renderBoundary() {
   });
 }
 
-const SATELLITE_STYLE = {
-  version: 8,
-  sources: {
-    imagery: {
-      type: 'raster',
-      tiles: ['https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-      tileSize: 256,
-      attribution: 'Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community',
+function satelliteStyle(apiKey) {
+  return {
+    version: 8,
+    sources: {
+      imagery: {
+        type: 'raster',
+        url: `https://api.maptiler.com/tiles/satellite-v2/tiles.json?key=${encodeURIComponent(apiKey)}`,
+        tileSize: 256,
+      },
     },
-  },
-  layers: [{ id: 'satellite-imagery', type: 'raster', source: 'imagery' }],
-};
+    layers: [{ id: 'satellite-imagery', type: 'raster', source: 'imagery' }],
+  };
+}
 const HOT_FALLBACK_STYLE = {
   version: 8,
   sources: {
@@ -324,7 +325,7 @@ function switchToFallbackMap(reason = '') {
   }
 }
 
-function initializeBoundaryMap() {
+async function initializeBoundaryMap() {
   const container = $('attendanceMap');
   if (boundaryMap || !container) return;
   if (!maplibregl) {
@@ -337,9 +338,15 @@ function initializeBoundaryMap() {
   }
 
   try {
+    $('boundaryStatus').textContent = 'กำลังโหลดภาพดาวเทียม MapTiler…';
+    const config = await api('/api/public-config');
+    if (!config.mapTilerApiKey) {
+      $('boundaryStatus').textContent = 'ยังไม่ได้ตั้ง MAPTILER_API_KEY ใน environment ของเซิร์ฟเวอร์';
+      return;
+    }
     boundaryMap = new maplibregl.Map({
       container,
-      style: SATELLITE_STYLE,
+      style: satelliteStyle(config.mapTilerApiKey),
       center: [100.5018, 13.7563],
       zoom: 15,
       pitch: 55,

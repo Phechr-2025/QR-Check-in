@@ -208,14 +208,14 @@ function renderBoundary() {
 }
 
 const OPENFREEMAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const OSM_FALLBACK_STYLE = {
+const HOT_FALLBACK_STYLE = {
   version: 8,
   sources: {
     osm: {
       type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tiles: ['https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png'],
       tileSize: 256,
-      attribution: '© OpenStreetMap contributors',
+      attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://www.hotosm.org/">HOT</a>',
     },
   },
   layers: [{ id: 'osm-raster', type: 'raster', source: 'osm' }],
@@ -296,9 +296,9 @@ function switchToFallbackMap(reason = '') {
   clearTimeout(mapLoadTimer);
   mapLoaded = false;
   $('boundaryStatus').textContent = 'แผนที่หลักโหลดไม่สำเร็จ กำลังเปิดแผนที่สำรอง 2D…';
-  console.warn('Switching to OpenStreetMap raster fallback:', reason);
+  console.warn('Switching to HOT raster fallback:', reason);
   try {
-    boundaryMap.setStyle(OSM_FALLBACK_STYLE);
+    boundaryMap.setStyle(HOT_FALLBACK_STYLE);
     boundaryMap.once('style.load', () => {
       // A raster fallback has no 3D buildings, but still supports GPS boundary editing.
       boundaryMap.setPitch(0);

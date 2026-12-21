@@ -121,13 +121,12 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-eval'", 'blob:', 'https://*.google.com', 'https://*.googleapis.com', 'https://*.gstatic.com', 'https://*.ggpht.com', 'https://*.googleusercontent.com'],
-      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-      imgSrc: ["'self'", 'data:', 'blob:', 'https://*.google.com', 'https://*.googleapis.com', 'https://*.gstatic.com', 'https://*.googleusercontent.com'],
-      connectSrc: ["'self'", 'data:', 'blob:', 'https://*.google.com', 'https://*.googleapis.com', 'https://*.gstatic.com'],
-      fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+      scriptSrc: ["'self'", 'https://unpkg.com'],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https://services.arcgisonline.com', 'https://tiles.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
+      connectSrc: ["'self'", 'https://unpkg.com', 'https://services.arcgisonline.com', 'https://tiles.openfreemap.org', 'https://*.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
+      fontSrc: ["'self'", 'data:', 'https://tiles.openfreemap.org', 'https://*.openfreemap.org'],
       workerSrc: ["'self'", 'blob:'],
-      frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com'],
       objectSrc: ["'none'"],
       frameAncestors: ["'none'"],
       ...(isProduction ? { upgradeInsecureRequests: [] } : {}),
@@ -158,10 +157,7 @@ app.get('/checkin', (_req, res) => res.sendFile(path.join(__dirname, 'public', '
 app.get('/health', (_req, res) => res.json({ ok: true }));
 
 app.get('/api/public-config', (_req, res) => {
-  res.json({
-    schoolName: settings.schoolName || defaultSettings.schoolName,
-    googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
-  });
+  res.json({ schoolName: settings.schoolName || defaultSettings.schoolName });
 });
 
 app.post('/api/admin/login', loginLimiter, (req, res) => {

@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#102a43">
   <title>ระบบจัดการเช็กชื่อ | QR + GPS</title>
-  <link rel="stylesheet" href="/styles.css?v=1.1.3">
-  <script type="module" src="/admin.js?v=1.2.0"></script>
+  <link rel="stylesheet" href="/styles.css?v=1.2.1">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+  <script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+  <script type="module" src="/admin.js?v=1.2.1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -95,7 +97,7 @@
               </div>
               <div id="attendanceMap" class="attendance-map" role="application" aria-label="แผนที่กำหนดขอบเขตพื้นที่เช็กชื่อ"></div>
               <div class="map-summary-row"><strong id="boundaryPointCount">0 จุด</strong><span id="boundaryStatus">เพิ่มจุดอย่างน้อย 3 จุดเพื่อสร้างขอบเขต</span></div>
-              <small>ใช้ Google Maps ภาพดาวเทียมจริง เลือก Satellite หรือ Hybrid ได้ ต้องตั้ง GOOGLE_MAPS_API_KEY และเปิด billing ใน Google Cloud</small>
+              <small>ใช้ภาพถ่ายดาวเทียม/ทางอากาศจาก Esri โดยไม่ต้องใช้ Google API key และแสดงอาคาร 3D จาก OpenFreeMap เมื่อมีข้อมูล ภาพไม่ใช่ภาพสด และอัปเดตตามรอบของผู้ให้บริการ</small>
             </div>
             <div class="field">
               <label for="maxAccuracyMeters">GPS คลาดเคลื่อนได้ไม่เกิน (เมตร)</label>

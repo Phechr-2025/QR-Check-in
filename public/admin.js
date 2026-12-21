@@ -1,5 +1,3 @@
-const maplibregl = window.maplibregl;
-
 const $ = (id) => document.getElementById(id);
 let currentQrLink = '';
 let qrTimer = null;
@@ -7,6 +5,7 @@ let toastTimer = null;
 let boundaryPoints = [];
 let boundaryMap = null;
 let boundaryMarkers = [];
+let boundaryPolygon = null;
 let mapLoaded = false;
 let is3DView = true;
 
@@ -36,7 +35,7 @@ function showApp() {
   $('logoutBtn').classList.remove('hidden');
   requestAnimationFrame(() => {
     if (!boundaryMap) initializeBoundaryMap();
-    else boundaryMap.resize();
+    else google.maps.event.trigger(boundaryMap, 'resize');
   });
 }
 
@@ -181,212 +180,97 @@ function boundaryGeoJson() {
 
 function renderBoundary() {
   updateBoundarySummary();
-  for (const marker of boundaryMarkers) marker.remove();
+  for (const marker of boundaryMarkers) marker.setMap(null);
   boundaryMarkers = [];
-
-  if (mapLoaded && boundaryMap?.getSource('attendance-boundary')) {
-    boundaryMap.getSource('attendance-boundary').setData(boundaryGeoJson());
-  }
   if (!mapLoaded || !boundaryMap) return;
 
+  const path = boundaryPoints.map((point) => ({ lat: point.lat, lng: point.lng }));
+  boundaryPolygon.setPath(path.length >= 3 ? path : []);
   boundaryPoints.forEach((point, index) => {
-    const markerNode = document.createElement('button');
-    markerNode.type = 'button';
-    markerNode.className = 'boundary-map-marker';
-    markerNode.textContent = String(index + 1);
-    markerNode.title = `จุดที่ ${index + 1} (ลากเพื่อย้ายตำแหน่ง)`;
-    const marker = new maplibregl.Marker({ element: markerNode, draggable: true, anchor: 'center' })
-      .setLngLat([point.lng, point.lat])
-      .addTo(boundaryMap);
-    marker.on('dragend', () => {
-      const lngLat = marker.getLngLat();
-      boundaryPoints[index] = { lat: Number(lngLat.lat.toFixed(7)), lng: Number(lngLat.lng.toFixed(7)) };
+    const marker = new google.maps.Marker({
+      map: boundaryMap,
+      position: point,
+      draggable: true,
+      title: `จุดที่ ${index + 1} (ลากเพื่อย้ายตำแหน่ง)`,
+      label: { text: String(index + 1), color: '#fff', fontWeight: '700' },
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 15, fillColor: '#087f5b', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 },
+    });
+    marker.addListener('dragend', () => {
+      const moved = marker.getPosition();
+      boundaryPoints[index] = { lat: Number(moved.lat().toFixed(7)), lng: Number(moved.lng().toFixed(7)) };
       renderBoundary();
     });
     boundaryMarkers.push(marker);
   });
 }
 
-const SATELLITE_STYLE = {
-  version: 8,
-  sources: {
-    imagery: {
-      type: 'raster',
-      tiles: ['https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-      tileSize: 256,
-      attribution: 'Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community',
-    },
-  },
-  layers: [{ id: 'satellite-imagery', type: 'raster', source: 'imagery' }],
-};
-const HOT_FALLBACK_STYLE = {
-  version: 8,
-  sources: {
-    osm: {
-      type: 'raster',
-      tiles: ['https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://www.hotosm.org/">HOT</a>',
-    },
-  },
-  layers: [{ id: 'osm-raster', type: 'raster', source: 'osm' }],
-};
-let mapFallbackUsed = false;
-let mapLoadTimer = null;
+let googleMapsLoader = null;
 
-function addBoundaryLayers() {
-  if (!boundaryMap) return;
-  try {
-    if (!boundaryMap.getSource('attendance-boundary')) {
-      boundaryMap.addSource('attendance-boundary', { type: 'geojson', data: boundaryGeoJson() });
-    }
-    if (!boundaryMap.getLayer('attendance-boundary-fill')) {
-      boundaryMap.addLayer({
-        id: 'attendance-boundary-fill',
-        type: 'fill',
-        source: 'attendance-boundary',
-        filter: ['==', '$type', 'Polygon'],
-        paint: { 'fill-color': '#16a36a', 'fill-opacity': 0.22 },
-      });
-    }
-    if (!boundaryMap.getLayer('attendance-boundary-line')) {
-      boundaryMap.addLayer({
-        id: 'attendance-boundary-line',
-        type: 'line',
-        source: 'attendance-boundary',
-        paint: { 'line-color': '#087f5b', 'line-width': 4, 'line-opacity': 0.95 },
-      });
-    }
-    mapLoaded = true;
-    renderBoundary();
-    $('boundaryStatus').textContent = mapFallbackUsed
-      ? 'แผนที่สำรอง 2D พร้อมใช้งาน · แตะเพื่อเพิ่มจุดได้'
-      : 'แผนที่พร้อมใช้งาน · แตะเพื่อเพิ่มจุดได้';
-  } catch (error) {
-    console.error('ติดตั้งชั้นขอบเขตแผนที่ไม่สำเร็จ:', error);
-    $('boundaryStatus').textContent = 'แผนที่เปิดได้ แต่เพิ่มชั้นขอบเขตไม่สำเร็จ กรุณารีเฟรช';
-  }
-}
-
-function add3DBuildings() {
-  if (!boundaryMap || mapFallbackUsed) return;
-  try {
-    if (!boundaryMap.getSource('openfreemap-3d-buildings')) {
-      boundaryMap.addSource('openfreemap-3d-buildings', {
-        type: 'vector',
-        url: 'https://tiles.openfreemap.org/planet',
-      });
-    }
-    if (boundaryMap.getLayer('attendance-3d-buildings')) return;
-    const firstSymbolLayer = (boundaryMap.getStyle().layers || []).find((layer) => layer.type === 'symbol')?.id;
-    const layer = {
-      id: 'attendance-3d-buildings',
-      source: 'openfreemap-3d-buildings',
-      'source-layer': 'building',
-      type: 'fill-extrusion',
-      minzoom: 14,
-      filter: ['!=', ['get', 'hide_3d'], true],
-      paint: {
-        'fill-extrusion-color': '#aab6c4',
-        'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13, 0, 14, ['coalesce', ['get', 'render_height'], 0]],
-        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.82,
-      },
+function loadGoogleMaps(apiKey) {
+  if (window.google?.maps) return Promise.resolve();
+  if (googleMapsLoader) return googleMapsLoader;
+  googleMapsLoader = new Promise((resolve, reject) => {
+    window.__qrAttendanceGoogleMapsReady = resolve;
+    window.gm_authFailure = () => {
+      $('boundaryStatus').textContent = 'Google Maps ปฏิเสธ API key หรือยังไม่ได้เปิด billing กรุณาตรวจการตั้งค่าใน Google Cloud';
     };
-    if (firstSymbolLayer) boundaryMap.addLayer(layer, firstSymbolLayer);
-    else boundaryMap.addLayer(layer);
-  } catch (error) {
-    // Keep the map and polygon editor usable even when 3D building tiles are unavailable.
-    console.warn('โหลดอาคาร 3D ไม่สำเร็จ แต่ยังใช้แผนที่และขอบเขตได้:', error);
-  }
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&callback=__qrAttendanceGoogleMapsReady`;
+    script.async = true;
+    script.onerror = () => reject(new Error('โหลด Google Maps ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตและ API key'));
+    document.head.append(script);
+  });
+  return googleMapsLoader;
 }
 
-function switchToFallbackMap(reason = '') {
-  if (!boundaryMap || mapFallbackUsed) return;
-  mapFallbackUsed = true;
-  clearTimeout(mapLoadTimer);
-  mapLoaded = false;
-  $('boundaryStatus').textContent = 'แผนที่หลักโหลดไม่สำเร็จ กำลังเปิดแผนที่สำรอง 2D…';
-  console.warn('Switching to HOT raster fallback:', reason);
-  try {
-    boundaryMap.setStyle(HOT_FALLBACK_STYLE);
-    boundaryMap.once('style.load', () => {
-      // A raster fallback has no 3D buildings, but still supports GPS boundary editing.
-      boundaryMap.setPitch(0);
-      is3DView = false;
-      $('toggleMapPitch').textContent = 'มุมมอง 3D';
-      addBoundaryLayers();
-      boundaryMap.resize();
-    });
-  } catch (error) {
-    console.error('เปิดแผนที่สำรองไม่สำเร็จ:', error);
-    $('boundaryStatus').textContent = 'โหลดแผนที่ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วกดรีเฟรช';
-  }
-}
-
-function initializeBoundaryMap() {
+async function initializeBoundaryMap() {
   const container = $('attendanceMap');
   if (boundaryMap || !container) return;
-  if (!maplibregl) {
-    $('boundaryStatus').textContent = 'โหลดไลบรารีแผนที่ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ';
-    return;
-  }
-  if (!window.WebGLRenderingContext) {
-    $('boundaryStatus').textContent = 'อุปกรณ์นี้ไม่รองรับการแสดงแผนที่ WebGL';
-    return;
-  }
-
   try {
-    boundaryMap = new maplibregl.Map({
-      container,
-      style: SATELLITE_STYLE,
-      center: [100.5018, 13.7563],
-      zoom: 15,
-      pitch: 55,
-      bearing: 0,
-      maxPitch: 85,
-      attributionControl: true,
-      canvasContextAttributes: { antialias: true },
+    $('boundaryStatus').textContent = 'กำลังโหลดภาพดาวเทียม Google…';
+    const config = await api('/api/public-config');
+    if (!config.googleMapsApiKey) {
+      $('boundaryStatus').textContent = 'ยังไม่ได้ตั้ง GOOGLE_MAPS_API_KEY ใน environment ของเซิร์ฟเวอร์';
+      return;
+    }
+    await loadGoogleMaps(config.googleMapsApiKey);
+    boundaryMap = new google.maps.Map(container, {
+      center: { lat: 13.7563, lng: 100.5018 },
+      zoom: 18,
+      mapTypeId: google.maps.MapTypeId.SATELLITE,
+      mapTypeControl: true,
+      mapTypeControlOptions: { mapTypeIds: [google.maps.MapTypeId.SATELLITE, google.maps.MapTypeId.HYBRID] },
+      streetViewControl: false,
+      fullscreenControl: true,
+      tilt: 45,
     });
-    boundaryMap.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
-
-    boundaryMap.on('load', () => {
-      clearTimeout(mapLoadTimer);
-      addBoundaryLayers();
-      add3DBuildings();
-      boundaryMap.resize();
-      if (boundaryPoints.length) {
-        const bounds = new maplibregl.LngLatBounds();
-        boundaryPoints.forEach((point) => bounds.extend([point.lng, point.lat]));
-        boundaryMap.fitBounds(bounds, { padding: 70, maxZoom: 19, pitch: 55, duration: 0 });
-      }
+    boundaryPolygon = new google.maps.Polygon({
+      map: boundaryMap,
+      paths: [],
+      strokeColor: '#087f5b',
+      strokeOpacity: 0.95,
+      strokeWeight: 4,
+      fillColor: '#16a36a',
+      fillOpacity: 0.22,
+      clickable: false,
     });
-
-    boundaryMap.on('click', (event) => {
+    boundaryMap.addListener('click', (event) => {
       if (boundaryPoints.length >= 100) return showToast('กำหนดจุดได้สูงสุด 100 จุด', true);
-      boundaryPoints.push({ lat: Number(event.lngLat.lat.toFixed(7)), lng: Number(event.lngLat.lng.toFixed(7)) });
+      boundaryPoints.push({ lat: Number(event.latLng.lat().toFixed(7)), lng: Number(event.latLng.lng().toFixed(7)) });
       renderBoundary();
     });
-
-    boundaryMap.on('error', (event) => {
-      const message = event?.error?.message || String(event?.error || 'unknown map error');
-      console.warn('MapLibre map error:', message);
-      if (!mapLoaded) $('boundaryStatus').textContent = `กำลังโหลดแผนที่… (${message.slice(0, 100)})`;
-    });
-
-    // The original screen initialized MapLibre inside a hidden admin panel. Starting it
-    // after the panel is shown, plus a fallback, avoids a permanently blank map on mobile.
-    mapLoadTimer = setTimeout(() => {
-      if (!mapLoaded && boundaryMap && !mapFallbackUsed) {
-        switchToFallbackMap('OpenFreeMap style did not finish loading in 12 seconds');
-      }
-    }, 12000);
-
-    requestAnimationFrame(() => boundaryMap?.resize());
-    setTimeout(() => boundaryMap?.resize(), 350);
+    mapLoaded = true;
+    renderBoundary();
+    $('boundaryStatus').textContent = 'Google ภาพดาวเทียมพร้อมใช้งาน · แตะเพื่อเพิ่มจุดได้';
+    if (boundaryPoints.length) {
+      const bounds = new google.maps.LatLngBounds();
+      boundaryPoints.forEach((point) => bounds.extend(point));
+      boundaryMap.fitBounds(bounds, 70);
+    }
+    google.maps.event.trigger(boundaryMap, 'resize');
   } catch (error) {
-    console.error('สร้างแผนที่ไม่สำเร็จ:', error);
-    $('boundaryStatus').textContent = 'สร้างแผนที่ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ';
+    console.error('สร้างแผนที่ Google ไม่สำเร็จ:', error);
+    $('boundaryStatus').textContent = error.message || 'โหลด Google Maps ไม่สำเร็จ กรุณาตรวจ API key และ billing';
   }
 }
 
@@ -440,7 +324,11 @@ $('useCurrentLocation').addEventListener('click', () => {
     } else {
       boundaryPoints.push(point);
       renderBoundary();
-      boundaryMap?.flyTo({ center: [point.lng, point.lat], zoom: 18, pitch: 55, essential: true });
+      if (boundaryMap) {
+        boundaryMap.panTo(point);
+        boundaryMap.setZoom(19);
+        boundaryMap.setTilt(45);
+      }
       showToast(`เพิ่มจุด GPS แล้ว (±${Math.round(position.coords.accuracy)} เมตร)`);
     }
     $('useCurrentLocation').disabled = false;
@@ -465,7 +353,7 @@ $('clearBoundary').addEventListener('click', () => {
 $('toggleMapPitch').addEventListener('click', () => {
   if (!boundaryMap) return;
   is3DView = !is3DView;
-  boundaryMap.easeTo({ pitch: is3DView ? 55 : 0, duration: 600 });
+  boundaryMap.setTilt(is3DView ? 45 : 0);
   $('toggleMapPitch').textContent = is3DView ? 'มุมมอง 2D' : 'มุมมอง 3D';
 });
 

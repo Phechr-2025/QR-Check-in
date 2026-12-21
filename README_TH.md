@@ -190,3 +190,13 @@ docker run -p 3000:3000 --env-file .env -v qr-attendance-data:/app/data qr-atten
 - **Telegram ไม่แจ้งเตือน:** ตรวจ Token, Chat ID, กด Start กับ Bot แล้ว และลองส่งข้อความทดสอบ
 - **LINE ไม่แจ้งเตือน:** ตรวจ Channel Access Token/Secret, Webhook URL, เปิด Use webhook, ให้ OA เป็นเพื่อนหรืออยู่ในกลุ่ม และใช้ Target ID ที่ตรวจพบ
 - **QR เปิดไม่ได้จากมือถือ:** ต้องเปิด URL เว็บที่เข้าถึงจากอินเทอร์เน็ตได้ และตั้ง `baseUrl` เป็น URL HTTPS จริง ห้ามใช้ `localhost` สำหรับ QR ที่ให้นักเรียนสแกนจากเครื่องอื่น
+
+
+## เวอร์ชัน 1.1.1 – แก้ไขกรณีแผนที่ไม่แสดง
+
+- เริ่มสร้างแผนที่หลังจากเปิดหน้าแอดมินแล้ว เพื่อหลีกเลี่ยงการเริ่ม MapLibre ภายในพื้นที่ที่ถูกซ่อน
+- ใช้ MapLibre GL JS browser bundle และเพิ่มสิทธิ์ CSP ที่จำเป็นสำหรับ tile/worker
+- หาก OpenFreeMap ไม่โหลดภายใน 12 วินาที ระบบจะลองแผนที่สำรอง OpenStreetMap แบบ 2D โดยยังสามารถวางและลากจุดขอบเขตได้
+- เมื่อแผนที่หลักโหลดได้ จะคงมุมมองเอียง 3D และชั้นอาคาร 3D ตามข้อมูลที่มี
+
+ไฟล์ที่ปรับในแพตช์ 1.1.1: `public/admin.js`, `public/admin.html`, `public/styles.css`, `server.js`, `package.json` และ `README_TH.md`

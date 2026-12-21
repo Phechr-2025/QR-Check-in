@@ -207,7 +207,18 @@ function renderBoundary() {
   });
 }
 
-const OPENFREEMAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const SATELLITE_STYLE = {
+  version: 8,
+  sources: {
+    imagery: {
+      type: 'raster',
+      tiles: ['https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+      tileSize: 256,
+      attribution: 'Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community',
+    },
+  },
+  layers: [{ id: 'satellite-imagery', type: 'raster', source: 'imagery' }],
+};
 const HOT_FALLBACK_STYLE = {
   version: 8,
   sources: {
@@ -328,7 +339,7 @@ function initializeBoundaryMap() {
   try {
     boundaryMap = new maplibregl.Map({
       container,
-      style: OPENFREEMAP_STYLE,
+      style: SATELLITE_STYLE,
       center: [100.5018, 13.7563],
       zoom: 15,
       pitch: 55,

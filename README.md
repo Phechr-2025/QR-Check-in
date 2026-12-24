@@ -10,18 +10,16 @@
 
 ## ติดตั้งและเปิดใช้
 
-1. คัดลอก `.env.example` เป็น `.env` แล้วตั้ง `SESSION_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` และ `GOOGLE_SHEET_ID` ให้เรียบร้อย
-2. วางไฟล์ key ของ Service Account ไว้ในโฟลเดอร์โปรเจกต์ชื่อ `service-account.json` (หรือกำหนดตำแหน่งใน `GOOGLE_SERVICE_ACCOUNT_JSON`)
-3. แชร์ Google Sheet ให้ email ของ Service Account โดยให้สิทธิ์ Editor
-4. ติดตั้งและเริ่มเว็บ:
+1. คัดลอก `.env.example` เป็น `.env` แล้วตั้ง `SESSION_SECRET`, `ADMIN_USERNAME` และ `ADMIN_PASSWORD`
+2. ติดตั้งและเริ่มเว็บ:
 
    ```bash
    npm install
    npm start
    ```
 
-5. เปิด `http://localhost:3000/admin/login` แล้วล็อกอินด้วย `ADMIN_USERNAME` และ `ADMIN_PASSWORD`
-6. กด “สร้างหัวตาราง / ตรวจการเชื่อมต่อ” จากนั้นเพิ่มผู้เข้าร่วมและกด “ดู QR”
+3. เปิด `http://localhost:3000/admin/login` แล้วล็อกอินด้วย `ADMIN_USERNAME` และ `ADMIN_PASSWORD`
+4. กรอก Google Sheet ID และ Service Account JSON ในส่วน “ตั้งค่า Google Sheets” หลังล็อกอิน แล้วกด “สร้างหัวตาราง / ตรวจการเชื่อมต่อ” จากนั้นเพิ่มผู้เข้าร่วมและกด “ดู QR”
 
 เมื่อผู้เข้าร่วมล็อกอินที่ `/login` จะเห็น QR ของตนเอง สแกน QR แล้วกดยืนยันเพื่อเพิ่มรายการลงแท็บ `Attendance` คอลัมน์เวลา (ไทย), รหัสผู้เข้าร่วม, ชื่อ และสถานะ
 
@@ -41,7 +39,7 @@ https://docs.google.com/spreadsheets/d/1AbC_example_id/edit
 
 ### Railway
 
-เชื่อม repo นี้กับ Railway แล้วเลือก deploy เป็น Node.js ได้เลย ระบบอ่าน `process.env.PORT` ที่ Railway กำหนดให้อัตโนมัติ และใช้ `RAILWAY_PUBLIC_DOMAIN` สร้างลิงก์ QR หากยังไม่ได้กำหนด `BASE_URL` เว็บจะเปิดหน้า `/setup` ได้แม้ตั้งค่า Variables ไม่ครบ โดยหน้านี้จะแจ้งค่าที่ต้องเพิ่ม เช่น `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `GOOGLE_SHEET_ID` และ Service Account เมื่อเติมค่าแล้ว Railway จะ restart/deploy และเข้า `/admin/login` ได้
+เชื่อม repo นี้กับ Railway แล้วเลือก deploy เป็น Node.js ได้เลย ระบบอ่าน `process.env.PORT` ที่ Railway กำหนดให้อัตโนมัติ และใช้ `RAILWAY_PUBLIC_DOMAIN` สร้างลิงก์ QR หากยังไม่ได้กำหนด `BASE_URL` เว็บจะเปิดหน้า `/setup` ได้แม้ตั้งค่า Variables ไม่ครบ ตั้ง `ADMIN_USERNAME` และ `ADMIN_PASSWORD` ใน Railway Variables เพื่อเข้า `/admin/login` ส่วน `GOOGLE_SHEET_ID` และ Service Account JSON กรอกภายหลังได้จากหน้า admin เว็บจะเก็บการตั้งค่าไว้ใน `DATA_FILE`; ควรผูก Railway Volume กับตำแหน่งไฟล์นี้เพื่อเก็บข้อมูลข้าม deploy
 
 ## ข้อมูลสำคัญ
 

@@ -16,15 +16,23 @@ const DATA_FILE = path.resolve(process.env.DATA_FILE || './data.json');
 // is still filling in environment variables; /setup explains what is missing.
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 function missingSettings() {
-  const missing = ['ADMIN_USERNAME', 'ADMIN_PASSWORD', 'GOOGLE_SHEET_ID'].filter(k => !process.env[k]);
+  const missing = [];
+  if (!getSheetId()) missing.push('GOOGLE_SHEET_ID');
   const credential = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
   if (credential && credential.trim().startsWith('{')) {
     try { JSON.parse(credential); } catch { missing.push('GOOGLE_SERVICE_ACCOUNT_JSON (JSON ไม่ถูกต้อง)'); }
-  } else {
+  } else if (!data.settings?.serviceAccountJson) {
     const keyFile = path.resolve(credential || './service-account.json');
     if (!fs.existsSync(keyFile)) missing.push('GOOGLE_SERVICE_ACCOUNT_JSON (เพิ่ม service-account.json หรือกำหนด JSON ในตัวแปร)');
   }
   return missing;
+}
+function getSheetId() { return process.env.GOOGLE_SHEET_ID || data.settings?.googleSheetId || ''; }
+function getServiceAccount() {
+  const configured = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+  if (configured?.trim().startsWith('{')) return configured;
+  if (data.settings?.serviceAccountJson) return data.settings.serviceAccountJson;
+  return configured || './service-account.json';
 }
 
 app.use(helmet({ contentSecurityPolicy: { directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), "script-src": ["'self'", "https://cdn.jsdelivr.net"], "style-src": ["'self'", "'unsafe-inline'"], "img-src": ["'self'", "data:"] } } }));
@@ -82,7 +90,7 @@ let sheets;
 function getSheets() {
   if (sheets) return sheets;
   let auth;
-  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+  const raw = getServiceAccount();
   if (raw && raw.trim().startsWith('{')) auth = new google.auth.GoogleAuth({ credentials: JSON.parse(raw), scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
   else auth = new google.auth.GoogleAuth({ keyFile: path.resolve(raw || './service-account.json'), scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
   sheets = google.sheets({ version: 'v4', auth });
@@ -90,7 +98,7 @@ function getSheets() {
 }
 async function appendAttendance(user) {
   const api = getSheets();
-  const response = await api.spreadsheets.values.append({ spreadsheetId: process.env.GOOGLE_SHEET_ID, range: 'Attendance!A:D', valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS', requestBody: { values: [[new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Bangkok' }), user.id, user.name, 'เช็คชื่อแล้ว']] } });
+  const response = await api.spreadsheets.values.append({ spreadsheetId: getSheetId(), range: 'Attendance!A:D', valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS', requestBody: { values: [[new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Bangkok' }), user.id, user.name, 'เช็คชื่อแล้ว']] } });
   return response.data;
 }
 
@@ -101,12 +109,11 @@ app.get('/setup', (req, res) => {
 });
 app.get('/', (req, res) => res.redirect(missingSettings().length ? '/setup' : req.session.admin ? '/admin' : req.session.userId ? '/me' : '/login'));
 app.get('/admin/login', (req, res) => {
-  const missing = missingSettings();
-  if (missing.length) return res.send(page('ตั้งค่าเว็บเช็คชื่อ', { html: `<section class="card"><h1>เว็บพร้อมเปิดแล้ว</h1><p class="notice">ตั้งค่า Railway Variables ให้ครบก่อนเข้าสู่ระบบผู้ดูแล</p><ul>${missing.map(x => `<li><code>${esc(x)}</code></li>`).join('')}</ul><a href="/setup">ดูวิธีตั้งค่า</a></section>` }));
+  if (!process.env.ADMIN_USERNAME || !process.env.ADMIN_PASSWORD) return res.send(page('ตั้งค่าผู้ดูแล', { html: '<section class="card"><h1>ตั้งค่าผู้ดูแล</h1><p class="notice">กำหนด ADMIN_USERNAME และ ADMIN_PASSWORD ใน Railway Variables ก่อน</p><a href="/setup">ดูสถานะการตั้งค่า</a></section>' }));
   res.send(page('เข้าสู่ระบบผู้ดูแล', { html: `<section class="card"><h1>เข้าสู่ระบบผู้ดูแล</h1><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form></section>` }));
 });
 app.post('/admin/login', (req, res) => {
-  if (missingSettings().length) return res.redirect('/setup');
+  if (!process.env.ADMIN_USERNAME || !process.env.ADMIN_PASSWORD) return res.redirect('/setup');
   const supplied = crypto.createHash('sha256').update(String(req.body.password || '')).digest();
   const configured = crypto.createHash('sha256').update(String(process.env.ADMIN_PASSWORD)).digest();
   if (req.body.username !== process.env.ADMIN_USERNAME || !crypto.timingSafeEqual(supplied, configured)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/admin/login">ลองอีกครั้ง</a></section>' }));
@@ -114,7 +121,7 @@ app.post('/admin/login', (req, res) => {
 });
 app.get('/admin', adminOnly, (req, res) => {
   const rows = data.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${u.active ? 'ใช้งาน' : 'ปิดใช้งาน'}</td><td><a href="/admin/qr/${encodeURIComponent(u.id)}">ดู QR</a> · <form class="inline" method="post" action="/admin/toggle/${encodeURIComponent(u.id)}"><button class="secondary">${u.active ? 'ปิดบัญชี' : 'เปิดบัญชี'}</button></form> <form class="inline" method="post" action="/admin/delete/${encodeURIComponent(u.id)}" onsubmit="return confirm('ลบบัญชีนี้?')"><button class="danger">ลบ</button></form></td></tr>`).join('');
-  const html = `<section class="card"><h1>จัดการผู้เข้าร่วม</h1><p>สร้างบัญชีและ QR สำหรับให้ผู้เข้าร่วมเช็คชื่อ</p><form method="post" action="/admin/users"><label>ชื่อที่จะแสดงในชีต</label><input name="name" required maxlength="100"><label>ชื่อผู้ใช้</label><input name="username" required maxlength="60" autocomplete="off"><label>รหัสผ่าน</label><input name="password" type="password" required minlength="8" autocomplete="new-password"><button>เพิ่มผู้เข้าร่วม</button></form></section><section class="card"><h2>บัญชีทั้งหมด (${data.users.length})</h2>${rows ? `<table><thead><tr><th>ชื่อ</th><th>ผู้ใช้</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>ยังไม่มีผู้เข้าร่วม</p>'}</section><section class="card"><h2>ตั้งค่า Google Sheets</h2><p>แชร์ชีตให้ Service Account ด้วยสิทธิ์ Editor และสร้างแท็บชื่อ <b>Attendance</b> (คอลัมน์ A: เวลา, B: รหัส, C: ชื่อ, D: สถานะ)</p><form method="post" action="/admin/sheet"><button class="secondary">สร้างหัวตาราง / ตรวจการเชื่อมต่อ</button></form></section>`;
+  const html = `<section class="card"><h1>จัดการผู้เข้าร่วม</h1><p>สร้างบัญชีและ QR สำหรับให้ผู้เข้าร่วมเช็คชื่อ</p><form method="post" action="/admin/users"><label>ชื่อที่จะแสดงในชีต</label><input name="name" required maxlength="100"><label>ชื่อผู้ใช้</label><input name="username" required maxlength="60" autocomplete="off"><label>รหัสผ่าน</label><input name="password" type="password" required minlength="8" autocomplete="new-password"><button>เพิ่มผู้เข้าร่วม</button></form></section><section class="card"><h2>บัญชีทั้งหมด (${data.users.length})</h2>${rows ? `<table><thead><tr><th>ชื่อ</th><th>ผู้ใช้</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>ยังไม่มีผู้เข้าร่วม</p>'}</section><section class="card"><h2>ตั้งค่า Google Sheets</h2><p>กรอกภายหลังได้ แชร์ชีตให้ Service Account ด้วยสิทธิ์ Editor และสร้างแท็บชื่อ <b>Attendance</b> (คอลัมน์ A: เวลา, B: รหัส, C: ชื่อ, D: สถานะ)</p><form method="post" action="/admin/settings"><label>Google Sheet ID</label><input name="sheetId" value="${esc(process.env.GOOGLE_SHEET_ID || data.settings?.googleSheetId || '')}" placeholder="ID จาก URL ของชีต"><label>Service Account JSON</label><textarea name="serviceAccountJson" rows="8" style="font:13px ui-monospace,monospace;width:100%;max-width:700px;padding:12px;border:1px solid #cbd5e1;border-radius:9px" placeholder="วาง JSON key ที่นี่${process.env.GOOGLE_SERVICE_ACCOUNT_JSON ? ' (ตั้งค่าผ่าน Railway Variables อยู่แล้ว)' : ''}"></textarea><small>เก็บไว้ในไฟล์ข้อมูลของแอป ห้ามแชร์ JSON นี้ให้ผู้อื่น</small><br><button>บันทึกการตั้งค่า</button></form><form method="post" action="/admin/sheet"><button class="secondary">สร้างหัวตาราง / ตรวจการเชื่อมต่อ</button></form></section>`;
   res.send(page('หลังบ้าน', { html, nav: adminNav }));
 });
 app.post('/admin/users', adminOnly, (req, res) => {
@@ -132,8 +139,25 @@ app.get('/admin/qr/:id', adminOnly, async (req, res) => {
   res.send(page(`QR ${u.name}`, { nav: adminNav, html: `<section class="card qr"><h1>QR สำหรับ ${esc(u.name)}</h1><p>ให้ผู้เข้าร่วมล็อกอินแล้วเปิดหน้านี้ หรือสแกน QR เพื่อไปหน้าเช็คชื่อ</p><img src="${qr}" alt="QR เช็คชื่อ"><p><a class="btn" href="${link}">เปิดหน้าเช็คชื่อ</a></p><small>เก็บ QR นี้ไว้กับผู้เข้าร่วม อย่าเผยแพร่สาธารณะ</small></section>` }));
 });
 app.post('/admin/sheet', adminOnly, async (req, res) => {
-  try { const api = getSheets(); await api.spreadsheets.values.update({ spreadsheetId: process.env.GOOGLE_SHEET_ID, range: 'Attendance!A1:D1', valueInputOption: 'RAW', requestBody: { values: [['เวลา (ไทย)', 'รหัสผู้เข้าร่วม', 'ชื่อ', 'สถานะ']] } }); res.send(page('เชื่อมต่อแล้ว', { nav: adminNav, html: '<section class="card"><p class="notice success">เชื่อมต่อชีตสำเร็จ และเตรียมหัวตารางแล้ว</p><a href="/admin">กลับหลังบ้าน</a></section>' })); }
+  try { const api = getSheets(); await api.spreadsheets.values.update({ spreadsheetId: getSheetId(), range: 'Attendance!A1:D1', valueInputOption: 'RAW', requestBody: { values: [['เวลา (ไทย)', 'รหัสผู้เข้าร่วม', 'ชื่อ', 'สถานะ']] } }); res.send(page('เชื่อมต่อแล้ว', { nav: adminNav, html: '<section class="card"><p class="notice success">เชื่อมต่อชีตสำเร็จ และเตรียมหัวตารางแล้ว</p><a href="/admin">กลับหลังบ้าน</a></section>' })); }
   catch (e) { console.error('Sheets setup failed:', e.message); res.status(502).send(page('เชื่อมต่อชีตไม่สำเร็จ', { nav: adminNav, html: '<section class="card"><p class="notice error">เชื่อมต่อไม่สำเร็จ ตรวจ GOOGLE_SHEET_ID, service-account.json และสิทธิ์แชร์ชีต แล้วลองใหม่</p><a href="/admin">กลับ</a></section>' })); }
+});
+app.post('/admin/settings', adminOnly, (req, res) => {
+  const sheetId = String(req.body.sheetId || '').trim();
+  const jsonText = String(req.body.serviceAccountJson || '').trim();
+  data.settings ||= {};
+  if (jsonText) {
+    try {
+      const credentials = JSON.parse(jsonText);
+      if (!credentials.client_email || !credentials.private_key) throw new Error('invalid');
+      data.settings.serviceAccountJson = JSON.stringify(credentials);
+    } catch {
+      return res.status(400).send(page('JSON ไม่ถูกต้อง', { nav: adminNav, html: '<section class="card"><p class="notice error">Service Account JSON ไม่ถูกต้อง หรือไม่มี client_email / private_key</p><a href="/admin">กลับไปแก้ไข</a></section>' }));
+    }
+  }
+  if (sheetId) data.settings.googleSheetId = sheetId;
+  saveData(); sheets = null;
+  res.redirect('/admin');
 });
 app.get('/login', (req, res) => res.send(page('เข้าสู่ระบบผู้เข้าร่วม', { html: `<section class="card"><h1>เข้าสู่ระบบผู้เข้าร่วม</h1><p>เข้าสู่ระบบเพื่อเปิด QR เช็คชื่อของคุณ</p><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form><p><a href="/admin/login">เข้าสู่ระบบผู้ดูแล</a></p></section>` })));
 app.post('/login', (req, res) => { const u = data.users.find(x => x.username === String(req.body.username || '').trim().toLowerCase() && x.active); if (!u || !verifyPassword(String(req.body.password || ''), u.passwordHash)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/login">ลองอีกครั้ง</a></section>' })); req.session.userId = u.id; res.redirect('/me'); });

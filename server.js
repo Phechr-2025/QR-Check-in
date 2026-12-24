@@ -9,15 +9,27 @@ const { google } = require('googleapis');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
-const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const railwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
+const BASE_URL = (process.env.BASE_URL || (railwayDomain ? `https://${railwayDomain}` : `http://localhost:${PORT}`)).replace(/\/$/, '');
 const DATA_FILE = path.resolve(process.env.DATA_FILE || './data.json');
-const required = ['SESSION_SECRET', 'ADMIN_USERNAME', 'ADMIN_PASSWORD', 'GOOGLE_SHEET_ID'];
-const missing = required.filter(k => !process.env[k]);
-if (missing.length) throw new Error(`กรุณาตั้งค่าใน .env: ${missing.join(', ')}`);
+// Railway supplies PORT automatically. Keep the app reachable while the owner
+// is still filling in environment variables; /setup explains what is missing.
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function missingSettings() {
+  const missing = ['ADMIN_USERNAME', 'ADMIN_PASSWORD', 'GOOGLE_SHEET_ID'].filter(k => !process.env[k]);
+  const credential = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+  if (credential && credential.trim().startsWith('{')) {
+    try { JSON.parse(credential); } catch { missing.push('GOOGLE_SERVICE_ACCOUNT_JSON (JSON ไม่ถูกต้อง)'); }
+  } else {
+    const keyFile = path.resolve(credential || './service-account.json');
+    if (!fs.existsSync(keyFile)) missing.push('GOOGLE_SERVICE_ACCOUNT_JSON (เพิ่ม service-account.json หรือกำหนด JSON ในตัวแปร)');
+  }
+  return missing;
+}
 
 app.use(helmet({ contentSecurityPolicy: { directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), "script-src": ["'self'", "https://cdn.jsdelivr.net"], "style-src": ["'self'", "'unsafe-inline'"], "img-src": ["'self'", "data:"] } } }));
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
-app.use(session({ secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false, cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 } }));
+app.use(session({ secret: SESSION_SECRET, resave: false, saveUninitialized: false, cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 } }));
 
 function loadData() {
   try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
@@ -42,14 +54,14 @@ function verifyPassword(password, encoded) {
 }
 function tokenFor(user) {
   const payload = Buffer.from(user.id).toString('base64url');
-  const sig = crypto.createHmac('sha256', process.env.SESSION_SECRET).update(payload).digest('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 function getUserByToken(token) {
   if (typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
-  const expected = crypto.createHmac('sha256', process.env.SESSION_SECRET).update(parts[0]).digest();
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(parts[0]).digest();
   let got;
   try { got = Buffer.from(parts[1], 'base64url'); } catch { return null; }
   if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) return null;
@@ -82,9 +94,19 @@ async function appendAttendance(user) {
   return response.data;
 }
 
-app.get('/', (req, res) => res.redirect(req.session.admin ? '/admin' : req.session.userId ? '/me' : '/login'));
-app.get('/admin/login', (req, res) => res.send(page('เข้าสู่ระบบผู้ดูแล', { html: `<section class="card"><h1>เข้าสู่ระบบผู้ดูแล</h1><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form></section>` })));
+app.get('/setup', (req, res) => {
+  const missing = missingSettings();
+  const list = missing.length ? `<p>ยังตั้งค่าไม่ครบ เว็บเปิดใช้งานได้แล้ว แต่ระบบล็อกอินและเช็คชื่อจะพร้อมหลังเพิ่มค่าเหล่านี้ใน Railway → Variables:</p><ul>${missing.map(x => `<li><code>${esc(x)}</code></li>`).join('')}</ul>` : '<p class="notice success">ตั้งค่าหลักครบแล้ว ลองเข้าสู่ระบบผู้ดูแลได้เลย</p>';
+  res.send(page('ตั้งค่าเว็บเช็คชื่อ', { html: `<section class="card"><h1>เว็บเช็คชื่อ QR</h1>${list}<p>พอร์ต: ${PORT} · URL: ${esc(BASE_URL)}</p><p>ตั้งค่าเสร็จแล้วให้รีสตาร์ตหรือรอ Railway deploy ใหม่</p><a class="btn" href="/admin/login">เข้าสู่ระบบผู้ดูแล</a></section>` }));
+});
+app.get('/', (req, res) => res.redirect(missingSettings().length ? '/setup' : req.session.admin ? '/admin' : req.session.userId ? '/me' : '/login'));
+app.get('/admin/login', (req, res) => {
+  const missing = missingSettings();
+  if (missing.length) return res.send(page('ตั้งค่าเว็บเช็คชื่อ', { html: `<section class="card"><h1>เว็บพร้อมเปิดแล้ว</h1><p class="notice">ตั้งค่า Railway Variables ให้ครบก่อนเข้าสู่ระบบผู้ดูแล</p><ul>${missing.map(x => `<li><code>${esc(x)}</code></li>`).join('')}</ul><a href="/setup">ดูวิธีตั้งค่า</a></section>` }));
+  res.send(page('เข้าสู่ระบบผู้ดูแล', { html: `<section class="card"><h1>เข้าสู่ระบบผู้ดูแล</h1><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form></section>` }));
+});
 app.post('/admin/login', (req, res) => {
+  if (missingSettings().length) return res.redirect('/setup');
   const supplied = crypto.createHash('sha256').update(String(req.body.password || '')).digest();
   const configured = crypto.createHash('sha256').update(String(process.env.ADMIN_PASSWORD)).digest();
   if (req.body.username !== process.env.ADMIN_USERNAME || !crypto.timingSafeEqual(supplied, configured)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/admin/login">ลองอีกครั้ง</a></section>' }));

@@ -39,6 +39,10 @@ https://docs.google.com/spreadsheets/d/1AbC_example_id/edit
 
 นำโฟลเดอร์นี้ขึ้นโฮสต์ที่รองรับ Node.js แล้วกำหนด environment variables จาก `.env.example` ในหน้า settings ของโฮสต์ ตั้ง `BASE_URL` เป็น URL สาธารณะของเว็บ และตั้ง `NODE_ENV=production` เพื่อเปิด cookie แบบ HTTPS จากนั้นสั่ง `npm install` และ `npm start` เก็บ `DATA_FILE` บนพื้นที่ persistent ของโฮสต์ เพราะไฟล์นี้เก็บบัญชีผู้เข้าร่วมและ password hash
 
+### Railway
+
+เชื่อม repo นี้กับ Railway แล้วเลือก deploy เป็น Node.js ได้เลย ระบบอ่าน `process.env.PORT` ที่ Railway กำหนดให้อัตโนมัติ และใช้ `RAILWAY_PUBLIC_DOMAIN` สร้างลิงก์ QR หากยังไม่ได้กำหนด `BASE_URL` เว็บจะเปิดหน้า `/setup` ได้แม้ตั้งค่า Variables ไม่ครบ โดยหน้านี้จะแจ้งค่าที่ต้องเพิ่ม เช่น `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `GOOGLE_SHEET_ID` และ Service Account เมื่อเติมค่าแล้ว Railway จะ restart/deploy และเข้า `/admin/login` ได้
+
 ## ข้อมูลสำคัญ
 
 - รหัสผ่านผู้เข้าร่วมเก็บเป็น scrypt hash ส่วนรหัสผ่านผู้ดูแลตั้งผ่าน environment variable

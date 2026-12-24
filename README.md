@@ -1,61 +1,44 @@
-# เว็บเช็คชื่อด้วย QR ลง Google Sheets
+# QR Check-in Admin
 
-เว็บแอป Node.js สำหรับสร้างบัญชีผู้เข้าร่วมและรหัส QR เช็คชื่อ บันทึกข้อมูลลง Google Sheets โดยใช้ Google Sheets API จากเซิร์ฟเวอร์ ไม่ใช้ Google Apps Script ค่า default อยู่ใน `config.js`; environment variables มีลำดับความสำคัญเหนือค่า default เสมอ
+เว็บแอปจัดการฟอร์มเช็คชื่อแบบแอดมินล้วน สร้างฟอร์มกิจกรรมแล้วแชร์ QR หรือลิงก์ให้ผู้เข้าร่วมกรอกชื่อ นามสกุล ชั้น และเลขที่ ข้อมูลส่งเข้า Google Sheets ผ่าน API จากเซิร์ฟเวอร์ ไม่ใช้ Google Apps Script
 
-## ต้องเตรียม
+## วิธีใช้
 
-- Node.js 18 ขึ้นไป
-- Google Sheet ที่ต้องการใช้
-- Google Cloud project ที่เปิด Google Sheets API และสร้าง Service Account พร้อม JSON key
+1. เปิด `/admin/login` แล้วเข้าสู่ระบบแอดมิน ค่าเริ่มต้น `admin` / `1234` (ตั้งค่า override ได้ด้วย environment variables)
+2. เข้าเมนู **ฟอร์มและ QR** แล้วเลือก **สร้างฟอร์ม**
+3. ตั้งชื่อกิจกรรม เลือกช่องที่ต้องการเก็บ ทำเครื่องหมายช่องที่ต้องบังคับกรอก ใส่ตัวเลือกชั้น และกำหนดเลขที่สูงสุดได้
+4. เปิดฟอร์มที่สร้าง แล้วดาวน์โหลดภาพ QR หรือคัดลอก URL ไปส่งให้ผู้เข้าร่วม
+5. ผู้เข้าร่วมเปิดลิงก์ กรอกข้อมูล แล้วกดส่ง ระบบจะบันทึกคำตอบลง Google Sheets
 
-## ติดตั้งและเปิดใช้
+เมนูหลังบ้านมีภาพรวม ฟอร์มและ QR รายชื่อเช็คชื่อ และตั้งค่า Google Sheets ผู้เข้าร่วมไม่ต้องสร้างบัญชีหรือล็อกอิน
 
-1. (ไม่บังคับ) คัดลอก `.env.example` เป็น `.env` เพื่อ override ค่าใน `config.js` และตั้ง `SESSION_SECRET` ให้เป็นค่าคงที่
-2. ติดตั้งและเริ่มเว็บ:
+## ติดตั้งในเครื่อง
 
-   ```bash
-   npm install
-   npm start
-   ```
+ต้องใช้ Node.js 18 ขึ้นไป
 
-3. เปิด `http://localhost:3000/admin/login` แล้วล็อกอินด้วย `admin` / `1234` (หรือค่าที่กำหนดใน environment variables)
-4. กรอก Google Sheet ID และ Service Account JSON ในส่วน “ตั้งค่า Google Sheets” หลังล็อกอิน แล้วกด “สร้างหัวตาราง / ตรวจการเชื่อมต่อ” จากนั้นเพิ่มผู้เข้าร่วมและกด “ดู QR”
-
-เมื่อผู้เข้าร่วมล็อกอินที่ `/login` จะเห็น QR ของตนเอง สแกน QR แล้วกดยืนยันเพื่อเพิ่มรายการลงแท็บ `Attendance` คอลัมน์เวลา (ไทย), รหัสผู้เข้าร่วม, ชื่อ และสถานะ
-
-## ตั้งค่า Google Sheet
-
-`GOOGLE_SHEET_ID` คือส่วนระหว่าง `/d/` และ `/edit` ใน URL ของชีต เช่น
-
-```
-https://docs.google.com/spreadsheets/d/1AbC_example_id/edit
+```bash
+npm install
+npm start
 ```
 
-ระบบเขียนข้อมูลลงแท็บชื่อ `Attendance` หากยังไม่มีแท็บ ให้สร้างแท็บนี้ก่อนกดตรวจการเชื่อมต่อ
+เปิด `http://localhost:3000/admin/login` ค่า default อยู่ใน `config.js` และ environment variables มีลำดับความสำคัญเหนือค่า default
 
-## เมนูหลังบ้าน
+## ตั้งค่า Google Sheets
 
-- **ภาพรวม** แสดงจำนวนบัญชี สถานะ Sheets และรายการเช็คชื่อล่าสุดของวันนี้
-- **ผู้เข้าร่วม** เพิ่ม ค้นหา แก้ไข เปิด/ปิดบัญชี และเปิด QR รายคน
-- **ประวัติ** ดูรายการเช็คชื่อย้อนหลังแยกตามวันที่
-- **ตั้งค่า** บันทึก Google Sheet ID และ Service Account JSON หลังล็อกอิน
+หลังล็อกอินแอดมิน เปิดเมนู **ตั้งค่า** แล้วกรอก Sheet ID และ Service Account JSON จาก Google Cloud จากนั้นกดตรวจการเชื่อมต่อ / สร้างหัวตาราง แชร์ชีตให้ `client_email` ของ Service Account ด้วยสิทธิ์ Editor
 
-ระบบป้องกันการเช็คชื่อซ้ำของบัญชีเดิมภายในวันเดียวกัน (อิงเวลาไทย)
+Sheet ID คือข้อความระหว่าง `/d/` และ `/edit` ใน URL ของชีต ระบบสร้างหัวตารางในแท็บ `Attendance` โดยใช้คอลัมน์ เวลา, ชื่อฟอร์ม, ชื่อ, นามสกุล, ชั้น, เลขที่ และรหัสฟอร์ม
 
-การล็อกอินใช้ session cookie ที่รองรับ HTTPS หลัง reverse proxy และจะบันทึก session ก่อนเปลี่ยนหน้า
+## Deploy บน Railway หรือโฮสต์ Node.js
 
-## นำขึ้นโฮสต์
+เชื่อม GitHub repo แล้ว deploy เป็น Node.js ได้ ระบบอ่าน `PORT` ที่โฮสต์กำหนดอัตโนมัติ และใช้ `RAILWAY_PUBLIC_DOMAIN` สร้างลิงก์ QR หากไม่ได้กำหนด `BASE_URL` ตั้ง environment variables ได้ในหน้าโฮสต์ หรือใช้ค่าเริ่มต้นใน `config.js`
 
-นำโฟลเดอร์นี้ขึ้นโฮสต์ที่รองรับ Node.js แล้วกำหนด environment variables จาก `.env.example` ในหน้า settings ของโฮสต์ ตั้ง `BASE_URL` เป็น URL สาธารณะของเว็บ และตั้ง `NODE_ENV=production` เพื่อเปิด cookie แบบ HTTPS จากนั้นสั่ง `npm install` และ `npm start` เก็บ `DATA_FILE` บนพื้นที่ persistent ของโฮสต์ เพราะไฟล์นี้เก็บบัญชีผู้เข้าร่วมและ password hash
+Environment variables ที่รองรับ: `PORT`, `BASE_URL`, `SESSION_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `GOOGLE_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `DATA_FILE`, `NODE_ENV`
 
-### Railway
+ตั้ง `SESSION_SECRET` ให้คงที่เพื่อให้ QR เดิมใช้งานได้หลัง restart และผูก persistent volume ให้ `DATA_FILE` เพื่อเก็บฟอร์มกับรายการที่ส่งข้าม deploy
 
-เชื่อม repo นี้กับ Railway แล้วเลือก deploy เป็น Node.js ได้เลย ระบบอ่าน `PORT` ที่ Railway กำหนดให้อัตโนมัติ และใช้ `RAILWAY_PUBLIC_DOMAIN` สร้างลิงก์ QR หากยังไม่ได้กำหนด `BASE_URL` เข้า `/admin/login` ด้วย `admin` / `1234` ได้ทันทีเมื่อไม่มี `ADMIN_USERNAME` และ `ADMIN_PASSWORD` ใน Variables ส่วน `GOOGLE_SHEET_ID` และ Service Account JSON กรอกภายหลังได้จากหน้า admin เว็บจะเก็บการตั้งค่าไว้ใน `DATA_FILE`; ควรผูก Railway Volume กับตำแหน่งไฟล์นี้เพื่อเก็บข้อมูลข้าม deploy
+## ความปลอดภัย
 
-## ข้อมูลสำคัญ
-
-- ค่าเริ่มต้นของผู้ดูแลคือ `admin` / `1234` ใน `config.js`; เมื่อกำหนด `ADMIN_USERNAME` หรือ `ADMIN_PASSWORD` ใน environment variables แอปจะใช้ค่าที่กำหนดแทนค่า default
-- รหัสผ่านผู้เข้าร่วมเก็บเป็น scrypt hash
-- QR เป็น token ที่เซ็นด้วย `SESSION_SECRET`; รักษาค่านี้ให้คงเดิมหลังสร้าง QR
-- ทุกครั้งที่ยืนยันเช็คชื่อจะเพิ่มแถวใหม่ลงชีต
-- เก็บ Service Account key และ `.env` เป็นความลับ อย่า commit ขึ้น Git
+- ค่าแอดมินเริ่มต้นคือ `admin` / `1234`; ตั้งค่า `ADMIN_USERNAME` และ `ADMIN_PASSWORD` เฉพาะของคุณก่อนเปิดเว็บสาธารณะ
+- Service Account JSON ที่กรอกหลังล็อกอินจะถูกเก็บใน `DATA_FILE` และไม่แสดงกลับในหน้าเว็บ
+- QR ใช้ slug สุ่มยาวสำหรับเปิดฟอร์ม หากปิดฟอร์มแล้วลิงก์จะส่งข้อมูลไม่ได้

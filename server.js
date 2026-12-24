@@ -12,8 +12,8 @@ const app = express();
 const PORT = config.port;
 const BASE_URL = config.baseUrl || `http://localhost:${PORT}`;
 const DATA_FILE = path.resolve(config.dataFile);
-// Railway supplies PORT automatically. Keep the app reachable while the owner
-// is still filling in environment variables; /setup explains what is missing.
+// Railway supplies PORT automatically and the app remains reachable while
+// optional Google Sheets settings are incomplete.
 const SESSION_SECRET = config.sessionSecret;
 function missingSettings() {
   const missing = [];
@@ -125,12 +125,8 @@ function attendanceTable(items) {
   return `<div style="overflow:auto"><table><thead><tr><th>เวลา</th><th>ชื่อ</th><th>ชื่อผู้ใช้</th><th>รหัส</th></tr></thead><tbody>${items.map(a => `<tr><td>${esc(a.time)}</td><td>${esc(a.name)}</td><td>${esc(a.username)}</td><td><code>${esc(a.userId)}</code></td></tr>`).join('')}</tbody></table></div>`;
 }
 
-app.get('/setup', (req, res) => {
-  const missing = missingSettings();
-  const list = missing.length ? `<p>เว็บและหลังบ้านเข้าใช้งานได้แล้ว แต่การเช็คชื่อจะบันทึกลงชีตไม่ได้จนกว่าจะตั้งค่าเหล่านี้:</p><ul>${missing.map(x => `<li><code>${esc(x)}</code></li>`).join('')}</ul>` : '<p class="notice success">ตั้งค่า Google Sheets ครบแล้ว</p>';
-  res.send(page('ตั้งค่าเว็บเช็คชื่อ', { html: `<section class="card"><h1>เว็บเช็คชื่อ QR</h1>${list}<p>พอร์ต: ${PORT} · URL: ${esc(BASE_URL)}</p><p>ตั้งค่าเสร็จแล้วให้รีสตาร์ตหรือรอ Railway deploy ใหม่</p><a class="btn" href="/admin/login">เข้าสู่ระบบผู้ดูแล</a></section>` }));
-});
-app.get('/', (req, res) => res.redirect(missingSettings().length ? '/setup' : req.session.admin ? '/admin' : req.session.userId ? '/me' : '/login'));
+app.get('/', (req, res) => res.redirect(req.session.admin ? '/admin' : req.session.userId ? '/me' : '/login'));
+app.get('/setup', (req, res) => res.redirect('/admin/login'));
 app.get('/admin/login', (req, res) => {
   const notice = req.query.error === 'session' ? '<p class="notice error">เซสชันหมดอายุหรือ cookie ไม่ถูกบันทึก กรุณาเข้าสู่ระบบใหม่</p>' : '';
   res.send(page('เข้าสู่ระบบผู้ดูแล', { class: 'auth-layout', html: `<section class="card"><h1>ยินดีต้อนรับ</h1><p>เข้าสู่ระบบผู้ดูแลเพื่อจัดการรายชื่อและการเช็คชื่อ</p>${notice}<form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form></section>` }));

@@ -42,6 +42,8 @@ https://docs.google.com/spreadsheets/d/1AbC_example_id/edit
 
 ระบบป้องกันการเช็คชื่อซ้ำของบัญชีเดิมภายในวันเดียวกัน (อิงเวลาไทย)
 
+การล็อกอินใช้ session cookie ที่รองรับ HTTPS หลัง reverse proxy และจะบันทึก session ก่อนเปลี่ยนหน้า
+
 ## นำขึ้นโฮสต์
 
 นำโฟลเดอร์นี้ขึ้นโฮสต์ที่รองรับ Node.js แล้วกำหนด environment variables จาก `.env.example` ในหน้า settings ของโฮสต์ ตั้ง `BASE_URL` เป็น URL สาธารณะของเว็บ และตั้ง `NODE_ENV=production` เพื่อเปิด cookie แบบ HTTPS จากนั้นสั่ง `npm install` และ `npm start` เก็บ `DATA_FILE` บนพื้นที่ persistent ของโฮสต์ เพราะไฟล์นี้เก็บบัญชีผู้เข้าร่วมและ password hash

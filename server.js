@@ -36,8 +36,11 @@ function getServiceAccount() {
 }
 
 app.use(helmet({ contentSecurityPolicy: { directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), "script-src": ["'self'", "https://cdn.jsdelivr.net"], "style-src": ["'self'", "'unsafe-inline'"], "img-src": ["'self'", "data:"] } } }));
+// Railway and other hosts terminate HTTPS at a reverse proxy. Trust the proxy
+// so express-session can correctly issue Secure cookies on the forwarded HTTPS request.
+app.set('trust proxy', 1);
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
-app.use(session({ secret: SESSION_SECRET, resave: false, saveUninitialized: false, cookie: { httpOnly: true, sameSite: 'lax', secure: config.production, maxAge: 8 * 60 * 60 * 1000 } }));
+app.use(session({ secret: SESSION_SECRET, resave: false, saveUninitialized: false, cookie: { httpOnly: true, sameSite: 'lax', secure: 'auto', maxAge: 8 * 60 * 60 * 1000 } }));
 
 function loadData() {
   try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
@@ -87,8 +90,19 @@ function page(title, body) {
   </style><header><strong>เช็คชื่อด้วย QR</strong><nav>${body.nav || ''}</nav></header><main>${body.html}</main></html>`;
 }
 const adminNav = '<a href="/admin">ภาพรวม</a><a href="/admin/users">ผู้เข้าร่วม</a><a href="/admin/attendance">ประวัติ</a><a href="/admin/settings">ตั้งค่า</a><form class="inline" method="post" action="/logout"><button class="secondary">ออกจากระบบ</button></form>';
-function adminOnly(req, res, next) { if (!req.session.admin) return res.redirect('/admin/login'); next(); }
-function loginOnly(req, res, next) { if (!req.session.userId) return res.redirect('/login'); next(); }
+function adminOnly(req, res, next) { if (!req.session.admin) return res.redirect('/admin/login?error=session'); next(); }
+function loginOnly(req, res, next) { if (!req.session.userId) return res.redirect('/login?error=session'); next(); }
+function establishSession(req, res, key, value, destination) {
+  const loginPath = key === 'admin' ? '/admin/login' : '/login';
+  req.session.regenerate(err => {
+    if (err) return res.status(500).send(page('เข้าสู่ระบบไม่สำเร็จ', { html: `<section class="card"><p class="notice error">สร้าง session ไม่สำเร็จ กรุณาลองใหม่</p><a href="${loginPath}">กลับไปเข้าสู่ระบบ</a></section>` }));
+    req.session[key] = value;
+    req.session.save(saveErr => {
+      if (saveErr) return res.status(500).send(page('เข้าสู่ระบบไม่สำเร็จ', { html: `<section class="card"><p class="notice error">บันทึก session ไม่สำเร็จ กรุณาลองใหม่</p><a href="${loginPath}">กลับไปเข้าสู่ระบบ</a></section>` }));
+      res.redirect(destination);
+    });
+  });
+}
 let sheets;
 function getSheets() {
   if (sheets) return sheets;
@@ -118,13 +132,14 @@ app.get('/setup', (req, res) => {
 });
 app.get('/', (req, res) => res.redirect(missingSettings().length ? '/setup' : req.session.admin ? '/admin' : req.session.userId ? '/me' : '/login'));
 app.get('/admin/login', (req, res) => {
-  res.send(page('เข้าสู่ระบบผู้ดูแล', { html: `<section class="card"><h1>เข้าสู่ระบบผู้ดูแล</h1><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form></section>` }));
+  const notice = req.query.error === 'session' ? '<p class="notice error">เซสชันหมดอายุหรือ cookie ไม่ถูกบันทึก กรุณาเข้าสู่ระบบใหม่</p>' : '';
+  res.send(page('เข้าสู่ระบบผู้ดูแล', { html: `<section class="card"><h1>เข้าสู่ระบบผู้ดูแล</h1>${notice}<form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form></section>` }));
 });
 app.post('/admin/login', (req, res) => {
   const supplied = crypto.createHash('sha256').update(String(req.body.password || '')).digest();
   const configured = crypto.createHash('sha256').update(String(config.adminPassword)).digest();
   if (req.body.username !== config.adminUsername || !crypto.timingSafeEqual(supplied, configured)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/admin/login">ลองอีกครั้ง</a></section>' }));
-  req.session.admin = true; res.redirect('/admin');
+  establishSession(req, res, 'admin', true, '/admin');
 });
 app.get('/admin', adminOnly, (req, res) => {
   const active = data.users.filter(u => u.active).length;
@@ -194,8 +209,8 @@ app.post('/admin/settings', adminOnly, (req, res) => {
   saveData(); sheets = null;
   res.redirect('/admin/settings');
 });
-app.get('/login', (req, res) => res.send(page('เข้าสู่ระบบผู้เข้าร่วม', { html: `<section class="card"><h1>เข้าสู่ระบบผู้เข้าร่วม</h1><p>เข้าสู่ระบบเพื่อเปิด QR เช็คชื่อของคุณ</p><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form><p><a href="/admin/login">เข้าสู่ระบบผู้ดูแล</a></p></section>` })));
-app.post('/login', (req, res) => { const u = data.users.find(x => x.username === String(req.body.username || '').trim().toLowerCase() && x.active); if (!u || !verifyPassword(String(req.body.password || ''), u.passwordHash)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/login">ลองอีกครั้ง</a></section>' })); req.session.userId = u.id; res.redirect('/me'); });
+app.get('/login', (req, res) => { const notice = req.query.error === 'session' ? '<p class="notice error">เซสชันหมดอายุหรือ cookie ไม่ถูกบันทึก กรุณาเข้าสู่ระบบใหม่</p>' : ''; res.send(page('เข้าสู่ระบบผู้เข้าร่วม', { html: `<section class="card"><h1>เข้าสู่ระบบผู้เข้าร่วม</h1>${notice}<p>เข้าสู่ระบบเพื่อเปิด QR เช็คชื่อของคุณ</p><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form><p><a href="/admin/login">เข้าสู่ระบบผู้ดูแล</a></p></section>` })); });
+app.post('/login', (req, res) => { const u = data.users.find(x => x.username === String(req.body.username || '').trim().toLowerCase() && x.active); if (!u || !verifyPassword(String(req.body.password || ''), u.passwordHash)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/login">ลองอีกครั้ง</a></section>' })); establishSession(req, res, 'userId', u.id, '/me'); });
 app.get('/me', loginOnly, async (req, res) => { const u = data.users.find(x => x.id === req.session.userId && x.active); if (!u) { req.session.destroy(() => res.redirect('/login')); return; } const link = `${BASE_URL}/checkin/${tokenFor(u)}`; const qr = await require('qrcode').toDataURL(link, { margin: 2, width: 320 }); res.send(page('QR เช็คชื่อของฉัน', { nav: '<form class="inline" method="post" action="/logout"><button class="secondary">ออกจากระบบ</button></form>', html: `<section class="card qr"><h1>สวัสดี ${esc(u.name)}</h1><p>แสดง QR นี้ให้ผู้จัดงานสแกน หรือใช้กล้องมือถือสแกน QR ของคุณ</p><img src="${qr}" alt="QR เช็คชื่อของฉัน"><p><a class="btn" href="${link}">เช็คชื่อจากอุปกรณ์นี้</a></p></section>` })); });
 app.get('/checkin/:token', (req, res) => { const u = getUserByToken(req.params.token); if (!u) return res.status(404).send(page('QR ไม่ถูกต้อง', { html: '<section class="card"><h1>QR นี้ใช้ไม่ได้</h1><p>บัญชีอาจถูกปิด หรือ QR ไม่ถูกต้อง กรุณาติดต่อผู้จัดงาน</p></section>' })); res.send(page('ยืนยันเช็คชื่อ', { html: `<section class="card"><h1>ยืนยันเช็คชื่อ</h1><p>กำลังเช็คชื่อให้ <b>${esc(u.name)}</b></p><form method="post"><button>ยืนยันเช็คชื่อ</button></form></section>` })); });
 app.post('/checkin/:token', async (req, res) => {

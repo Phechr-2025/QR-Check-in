@@ -44,6 +44,9 @@ function loadData() {
   catch (e) { if (e.code !== 'ENOENT') throw e; return { users: [] }; }
 }
 let data = loadData();
+data.users ||= [];
+data.attendance ||= [];
+data.settings ||= {};
 function saveData() {
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
   const tmp = `${DATA_FILE}.tmp`;
@@ -80,10 +83,10 @@ function getUserByToken(token) {
 function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
 function page(title, body) {
   return `<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>
-  *{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f3f6fb;color:#192337;margin:0}header{background:#fff;border-bottom:1px solid #e1e7f0;padding:16px max(20px,calc((100% - 960px)/2));display:flex;justify-content:space-between;align-items:center}main{max-width:960px;margin:36px auto;padding:0 18px}.card{background:white;border:1px solid #e1e7f0;border-radius:16px;padding:24px;margin:16px 0;box-shadow:0 5px 20px #1e365008}h1{font-size:26px;margin:0 0 8px}h2{font-size:19px;margin-top:0}p{color:#59667a;line-height:1.55}label{display:block;margin:12px 0 5px;font-weight:600}input{font:inherit;padding:11px 12px;border:1px solid #cbd5e1;border-radius:9px;width:100%;max-width:440px}button,.btn{font:inherit;border:0;border-radius:9px;background:#185adb;color:#fff;padding:10px 16px;cursor:pointer;text-decoration:none;display:inline-block;margin-top:14px}button.secondary,.btn.secondary{background:#edf2fa;color:#23344f}button.danger{background:#b42318}form.inline{display:inline}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #e9edf3;vertical-align:top}th{color:#59667a;font-size:13px}.notice{padding:12px 14px;background:#fff4d6;border-radius:9px;color:#674d00}.error{background:#feeceb;color:#9d261d}.success{background:#e8f7ed;color:#126132}.qr{text-align:center}.qr img{width:240px;height:240px}small{color:#657187}nav{display:flex;gap:12px;align-items:center}.muted{color:#718096}@media(max-width:650px){table{font-size:13px}th,td{padding:8px 4px}.card{padding:18px}header{padding:14px 18px}}
+  *{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f3f6fb;color:#192337;margin:0}header{background:#fff;border-bottom:1px solid #e1e7f0;padding:14px max(20px,calc((100% - 1100px)/2));display:flex;justify-content:space-between;align-items:center;gap:18px}main{max-width:1100px;margin:30px auto;padding:0 18px}.card{background:white;border:1px solid #e1e7f0;border-radius:16px;padding:24px;margin:16px 0;box-shadow:0 5px 20px #1e365008}h1{font-size:26px;margin:0 0 8px}h2{font-size:19px;margin-top:0}p{color:#59667a;line-height:1.55}label{display:block;margin:12px 0 5px;font-weight:600}input{font:inherit;padding:11px 12px;border:1px solid #cbd5e1;border-radius:9px;width:100%;max-width:440px}button,.btn{font:inherit;border:0;border-radius:9px;background:#185adb;color:#fff;padding:10px 16px;cursor:pointer;text-decoration:none;display:inline-block;margin-top:14px}button.secondary,.btn.secondary{background:#edf2fa;color:#23344f}button.danger{background:#b42318}form.inline{display:inline}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #e9edf3;vertical-align:top}th{color:#59667a;font-size:13px}.notice{padding:12px 14px;background:#fff4d6;border-radius:9px;color:#674d00}.error{background:#feeceb;color:#9d261d}.success{background:#e8f7ed;color:#126132}.qr{text-align:center}.qr img{width:240px;height:240px}small{color:#657187}nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}nav a{color:#263753;text-decoration:none}nav a:hover{text-decoration:underline}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}.stats article{padding:16px;background:#f5f8fd;border-radius:12px}.stats b,.stats span{display:block}.stats b{font-size:28px}.stats span{color:#657187}.pill{background:#e8f7ed;color:#126132;border-radius:20px;padding:4px 9px}.pill.off{background:#f1f2f4;color:#59667a}@media(max-width:700px){table{font-size:13px}th,td{padding:8px 4px}.card{padding:18px}header{padding:14px 18px;align-items:flex-start;flex-direction:column}nav{gap:10px;font-size:14px}.stats{grid-template-columns:1fr}}
   </style><header><strong>เช็คชื่อด้วย QR</strong><nav>${body.nav || ''}</nav></header><main>${body.html}</main></html>`;
 }
-const adminNav = '<a class="btn secondary" href="/admin">หลังบ้าน</a><form class="inline" method="post" action="/logout"><button class="secondary">ออกจากระบบ</button></form>';
+const adminNav = '<a href="/admin">ภาพรวม</a><a href="/admin/users">ผู้เข้าร่วม</a><a href="/admin/attendance">ประวัติ</a><a href="/admin/settings">ตั้งค่า</a><form class="inline" method="post" action="/logout"><button class="secondary">ออกจากระบบ</button></form>';
 function adminOnly(req, res, next) { if (!req.session.admin) return res.redirect('/admin/login'); next(); }
 function loginOnly(req, res, next) { if (!req.session.userId) return res.redirect('/login'); next(); }
 let sheets;
@@ -100,6 +103,12 @@ async function appendAttendance(user) {
   const api = getSheets();
   const response = await api.spreadsheets.values.append({ spreadsheetId: getSheetId(), range: 'Attendance!A:D', valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS', requestBody: { values: [[new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Bangkok' }), user.id, user.name, 'เช็คชื่อแล้ว']] } });
   return response.data;
+}
+function bangkokDate() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+function todayAttendance() { return data.attendance.filter(a => a.day === bangkokDate()); }
+function attendanceTable(items) {
+  if (!items.length) return '<p>ยังไม่มีประวัติเช็คชื่อ</p>';
+  return `<div style="overflow:auto"><table><thead><tr><th>เวลา</th><th>ชื่อ</th><th>ชื่อผู้ใช้</th><th>รหัส</th></tr></thead><tbody>${items.map(a => `<tr><td>${esc(a.time)}</td><td>${esc(a.name)}</td><td>${esc(a.username)}</td><td><code>${esc(a.userId)}</code></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 app.get('/setup', (req, res) => {
@@ -118,15 +127,43 @@ app.post('/admin/login', (req, res) => {
   req.session.admin = true; res.redirect('/admin');
 });
 app.get('/admin', adminOnly, (req, res) => {
-  const rows = data.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${u.active ? 'ใช้งาน' : 'ปิดใช้งาน'}</td><td><a href="/admin/qr/${encodeURIComponent(u.id)}">ดู QR</a> · <form class="inline" method="post" action="/admin/toggle/${encodeURIComponent(u.id)}"><button class="secondary">${u.active ? 'ปิดบัญชี' : 'เปิดบัญชี'}</button></form> <form class="inline" method="post" action="/admin/delete/${encodeURIComponent(u.id)}" onsubmit="return confirm('ลบบัญชีนี้?')"><button class="danger">ลบ</button></form></td></tr>`).join('');
-  const html = `<section class="card"><h1>จัดการผู้เข้าร่วม</h1><p>สร้างบัญชีและ QR สำหรับให้ผู้เข้าร่วมเช็คชื่อ</p><form method="post" action="/admin/users"><label>ชื่อที่จะแสดงในชีต</label><input name="name" required maxlength="100"><label>ชื่อผู้ใช้</label><input name="username" required maxlength="60" autocomplete="off"><label>รหัสผ่าน</label><input name="password" type="password" required minlength="8" autocomplete="new-password"><button>เพิ่มผู้เข้าร่วม</button></form></section><section class="card"><h2>บัญชีทั้งหมด (${data.users.length})</h2>${rows ? `<table><thead><tr><th>ชื่อ</th><th>ผู้ใช้</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>ยังไม่มีผู้เข้าร่วม</p>'}</section><section class="card"><h2>ตั้งค่า Google Sheets</h2><p>กรอกภายหลังได้ แชร์ชีตให้ Service Account ด้วยสิทธิ์ Editor และสร้างแท็บชื่อ <b>Attendance</b> (คอลัมน์ A: เวลา, B: รหัส, C: ชื่อ, D: สถานะ)</p><form method="post" action="/admin/settings"><label>Google Sheet ID</label><input name="sheetId" value="${esc(config.googleSheetId || data.settings?.googleSheetId || '')}" placeholder="ID จาก URL ของชีต"><label>Service Account JSON</label><textarea name="serviceAccountJson" rows="8" style="font:13px ui-monospace,monospace;width:100%;max-width:700px;padding:12px;border:1px solid #cbd5e1;border-radius:9px" placeholder="วาง JSON key ที่นี่${config.googleServiceAccountJson ? ' (ตั้งค่าผ่าน environment อยู่แล้ว)' : ''}"></textarea><small>เก็บไว้ในไฟล์ข้อมูลของแอป ห้ามแชร์ JSON นี้ให้ผู้อื่น</small><br><button>บันทึกการตั้งค่า</button></form><form method="post" action="/admin/sheet"><button class="secondary">สร้างหัวตาราง / ตรวจการเชื่อมต่อ</button></form></section>`;
-  res.send(page('หลังบ้าน', { html, nav: adminNav }));
+  const active = data.users.filter(u => u.active).length;
+  const connected = missingSettings().length === 0;
+  const html = `<section class="card"><h1>ภาพรวม</h1><p>ระบบจัดการผู้เข้าร่วมและเช็คชื่อด้วย QR</p><div class="stats"><article><b>${data.users.length}</b><span>บัญชีทั้งหมด</span></article><article><b>${active}</b><span>บัญชีใช้งาน</span></article><article><b>${todayAttendance().length}</b><span>เช็คชื่อวันนี้</span></article></div></section><section class="card"><h2>สถานะ Google Sheets</h2><p class="notice ${connected ? 'success' : ''}">${connected ? 'พร้อมบันทึกข้อมูลลงชีต' : `ยังตั้งค่าไม่ครบ: ${missingSettings().map(esc).join(', ')}`}</p><a class="btn" href="/admin/settings">${connected ? 'จัดการการเชื่อมต่อ' : 'ตั้งค่า Google Sheets'}</a></section><section class="card"><h2>เช็คชื่อล่าสุดวันนี้</h2>${attendanceTable(todayAttendance().slice().reverse().slice(0, 10))}<a class="btn secondary" href="/admin/attendance">ดูประวัติทั้งหมด</a></section><section class="card"><h2>ทางลัด</h2><a class="btn" href="/admin/users">จัดการผู้เข้าร่วม</a> <a class="btn secondary" href="/admin/settings">ตั้งค่า Google Sheets</a></section>`;
+  res.send(page('ภาพรวม', { html, nav: adminNav }));
+});
+app.get('/admin/users', adminOnly, (req, res) => {
+  const term = String(req.query.q || '').trim().toLowerCase();
+  const users = data.users.filter(u => !term || `${u.name} ${u.username}`.toLowerCase().includes(term));
+  const rows = users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${u.active ? '<span class="pill">ใช้งาน</span>' : '<span class="pill off">ปิดใช้งาน</span>'}</td><td><a href="/admin/qr/${encodeURIComponent(u.id)}">QR</a> · <a href="/admin/users/${encodeURIComponent(u.id)}/edit">แก้ไข</a> · <form class="inline" method="post" action="/admin/toggle/${encodeURIComponent(u.id)}"><button class="secondary">${u.active ? 'ปิดบัญชี' : 'เปิดบัญชี'}</button></form> <form class="inline" method="post" action="/admin/delete/${encodeURIComponent(u.id)}" onsubmit="return confirm('ลบบัญชีนี้?')"><button class="danger">ลบ</button></form></td></tr>`).join('');
+  const html = `<section class="card"><h1>ผู้เข้าร่วม</h1><p>สร้างบัญชี จัดการสถานะ และเปิด QR รายบุคคล</p><form method="post" action="/admin/users"><label>ชื่อที่จะแสดงในชีต</label><input name="name" required maxlength="100"><label>ชื่อผู้ใช้ (อังกฤษ/ตัวเลข/._-)</label><input name="username" required minlength="3" maxlength="60" autocomplete="off"><label>รหัสผ่าน (อย่างน้อย 8 ตัวอักษร)</label><input name="password" type="password" required minlength="8" autocomplete="new-password"><button>เพิ่มผู้เข้าร่วม</button></form></section><section class="card"><h2>บัญชี (${users.length} จาก ${data.users.length})</h2><form method="get"><input name="q" value="${esc(req.query.q || '')}" placeholder="ค้นหาชื่อหรือชื่อผู้ใช้"><button class="secondary">ค้นหา</button> <a href="/admin/users">ล้าง</a></form>${rows ? `<div style="overflow:auto"><table><thead><tr><th>ชื่อ</th><th>ผู้ใช้</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p>ไม่พบบัญชี</p>'}</section>`;
+  res.send(page('ผู้เข้าร่วม', { html, nav: adminNav }));
+});
+app.get('/admin/users/:id/edit', adminOnly, (req, res) => {
+  const u = data.users.find(x => x.id === req.params.id); if (!u) return res.sendStatus(404);
+  res.send(page('แก้ไขผู้เข้าร่วม', { nav: adminNav, html: `<section class="card"><h1>แก้ไขบัญชี</h1><form method="post"><label>ชื่อ</label><input name="name" value="${esc(u.name)}" required maxlength="100"><label>ชื่อผู้ใช้</label><input name="username" value="${esc(u.username)}" required minlength="3" maxlength="60"><label>รหัสผ่านใหม่ (เว้นว่างหากไม่เปลี่ยน)</label><input name="password" type="password" minlength="8" autocomplete="new-password"><button>บันทึก</button> <a class="btn secondary" href="/admin/users">ยกเลิก</a></form></section>` }));
+});
+app.post('/admin/users/:id/edit', adminOnly, (req, res) => {
+  const u = data.users.find(x => x.id === req.params.id); if (!u) return res.sendStatus(404);
+  const name = String(req.body.name || '').trim(), username = String(req.body.username || '').trim().toLowerCase(), password = String(req.body.password || '');
+  if (!name || !/^[a-zA-Z0-9_.-]{3,60}$/.test(username) || (password && password.length < 8)) return res.status(400).send(page('ข้อมูลไม่ถูกต้อง', { nav: adminNav, html: '<section class="card"><p class="notice error">ตรวจชื่อ ชื่อผู้ใช้ หรือความยาวรหัสผ่าน (อย่างน้อย 8 ตัว)</p><a href="/admin/users">กลับ</a></section>' }));
+  if (data.users.some(x => x.id !== u.id && x.username === username)) return res.status(409).send(page('ชื่อซ้ำ', { nav: adminNav, html: '<section class="card"><p class="notice error">ชื่อผู้ใช้นี้มีแล้ว</p><a href="/admin/users">กลับ</a></section>' }));
+  u.name = name; u.username = username; if (password) u.passwordHash = hashPassword(password); saveData(); res.redirect('/admin/users');
+});
+app.get('/admin/attendance', adminOnly, (req, res) => {
+  const day = String(req.query.day || bangkokDate());
+  const items = data.attendance.filter(a => a.day === day).slice().reverse();
+  res.send(page('ประวัติเช็คชื่อ', { nav: adminNav, html: `<section class="card"><h1>ประวัติเช็คชื่อ</h1><form method="get"><label>เลือกวันที่</label><input type="date" name="day" value="${esc(day)}"><button>แสดง</button></form><p>${items.length} รายการ วันที่ ${esc(day)}</p>${attendanceTable(items)}</section>` }));
+});
+app.get('/admin/settings', adminOnly, (req, res) => {
+  const missing = missingSettings();
+  res.send(page('ตั้งค่า', { nav: adminNav, html: `<section class="card"><h1>ตั้งค่า Google Sheets</h1><p>กรอกภายหลังได้ แชร์ชีตให้ Service Account ด้วยสิทธิ์ Editor และสร้างแท็บชื่อ <b>Attendance</b> (คอลัมน์ A: เวลา, B: รหัส, C: ชื่อ, D: สถานะ)</p><p class="notice ${missing.length ? '' : 'success'}">${missing.length ? `ยังขาด: ${missing.map(esc).join(', ')}` : 'ตั้งค่าครบแล้ว'}</p><form method="post" action="/admin/settings"><label>Google Sheet ID</label><input name="sheetId" value="${esc(config.googleSheetId || data.settings?.googleSheetId || '')}" placeholder="ID จาก URL ของชีต"><label>Service Account JSON</label><textarea name="serviceAccountJson" rows="9" style="font:13px ui-monospace,monospace;width:100%;max-width:700px;padding:12px;border:1px solid #cbd5e1;border-radius:9px" placeholder="วาง JSON key ที่นี่${config.googleServiceAccountJson ? ' (ใช้ค่าจาก environment อยู่)' : data.settings?.serviceAccountJson ? ' (บันทึกไว้แล้ว ใส่ใหม่เพื่อแทนค่า)' : ''}"></textarea><small>ระบบไม่แสดง JSON ที่บันทึกไว้ เก็บใน DATA_FILE และอย่าแชร์ key นี้</small><br><button>บันทึกการตั้งค่า</button></form><form method="post" action="/admin/sheet"><button class="secondary">ตรวจการเชื่อมต่อและสร้างหัวตาราง</button></form></section>` }));
 });
 app.post('/admin/users', adminOnly, (req, res) => {
   const name = String(req.body.name || '').trim(), username = String(req.body.username || '').trim().toLowerCase(), password = String(req.body.password || '');
   if (!name || !/^[a-zA-Z0-9_.-]{3,60}$/.test(username) || password.length < 8) return res.status(400).send(page('ข้อมูลไม่ถูกต้อง', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้ต้องมี 3–60 ตัวอักษร (อังกฤษ/ตัวเลข/._-) และรหัสผ่านอย่างน้อย 8 ตัว</p><a href="/admin">กลับ</a></section>', nav: adminNav }));
   if (data.users.some(u => u.username === username)) return res.status(409).send(page('ชื่อซ้ำ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้นี้มีแล้ว</p><a href="/admin">กลับ</a></section>', nav: adminNav }));
-  data.users.push({ id: crypto.randomUUID(), name, username, passwordHash: hashPassword(password), active: true, createdAt: new Date().toISOString() }); saveData(); res.redirect('/admin');
+  data.users.push({ id: crypto.randomUUID(), name, username, passwordHash: hashPassword(password), active: true, createdAt: new Date().toISOString() }); saveData(); res.redirect('/admin/users');
 });
 app.post('/admin/toggle/:id', adminOnly, (req, res) => { const u = data.users.find(x => x.id === req.params.id); if (u) u.active = !u.active; saveData(); res.redirect('/admin'); });
 app.post('/admin/delete/:id', adminOnly, (req, res) => { data.users = data.users.filter(x => x.id !== req.params.id); saveData(); res.redirect('/admin'); });
@@ -155,12 +192,23 @@ app.post('/admin/settings', adminOnly, (req, res) => {
   }
   if (sheetId) data.settings.googleSheetId = sheetId;
   saveData(); sheets = null;
-  res.redirect('/admin');
+  res.redirect('/admin/settings');
 });
 app.get('/login', (req, res) => res.send(page('เข้าสู่ระบบผู้เข้าร่วม', { html: `<section class="card"><h1>เข้าสู่ระบบผู้เข้าร่วม</h1><p>เข้าสู่ระบบเพื่อเปิด QR เช็คชื่อของคุณ</p><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form><p><a href="/admin/login">เข้าสู่ระบบผู้ดูแล</a></p></section>` })));
 app.post('/login', (req, res) => { const u = data.users.find(x => x.username === String(req.body.username || '').trim().toLowerCase() && x.active); if (!u || !verifyPassword(String(req.body.password || ''), u.passwordHash)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/login">ลองอีกครั้ง</a></section>' })); req.session.userId = u.id; res.redirect('/me'); });
 app.get('/me', loginOnly, async (req, res) => { const u = data.users.find(x => x.id === req.session.userId && x.active); if (!u) { req.session.destroy(() => res.redirect('/login')); return; } const link = `${BASE_URL}/checkin/${tokenFor(u)}`; const qr = await require('qrcode').toDataURL(link, { margin: 2, width: 320 }); res.send(page('QR เช็คชื่อของฉัน', { nav: '<form class="inline" method="post" action="/logout"><button class="secondary">ออกจากระบบ</button></form>', html: `<section class="card qr"><h1>สวัสดี ${esc(u.name)}</h1><p>แสดง QR นี้ให้ผู้จัดงานสแกน หรือใช้กล้องมือถือสแกน QR ของคุณ</p><img src="${qr}" alt="QR เช็คชื่อของฉัน"><p><a class="btn" href="${link}">เช็คชื่อจากอุปกรณ์นี้</a></p></section>` })); });
 app.get('/checkin/:token', (req, res) => { const u = getUserByToken(req.params.token); if (!u) return res.status(404).send(page('QR ไม่ถูกต้อง', { html: '<section class="card"><h1>QR นี้ใช้ไม่ได้</h1><p>บัญชีอาจถูกปิด หรือ QR ไม่ถูกต้อง กรุณาติดต่อผู้จัดงาน</p></section>' })); res.send(page('ยืนยันเช็คชื่อ', { html: `<section class="card"><h1>ยืนยันเช็คชื่อ</h1><p>กำลังเช็คชื่อให้ <b>${esc(u.name)}</b></p><form method="post"><button>ยืนยันเช็คชื่อ</button></form></section>` })); });
-app.post('/checkin/:token', async (req, res) => { const u = getUserByToken(req.params.token); if (!u) return res.status(404).send(page('QR ไม่ถูกต้อง', { html: '<section class="card"><h1>QR นี้ใช้ไม่ได้</h1></section>' })); try { await appendAttendance(u); res.send(page('เช็คชื่อสำเร็จ', { html: `<section class="card"><h1>เช็คชื่อสำเร็จ ✓</h1><p>บันทึกชื่อ <b>${esc(u.name)}</b> ลง Google Sheets แล้ว</p></section>` })); } catch (e) { console.error('Attendance append failed:', e.message); res.status(502).send(page('บันทึกไม่สำเร็จ', { html: '<section class="card"><h1>บันทึกไม่สำเร็จ</h1><p>เชื่อมต่อชีตไม่ได้ กรุณาแจ้งผู้จัดงาน</p></section>' })); } });
+app.post('/checkin/:token', async (req, res) => {
+  const u = getUserByToken(req.params.token);
+  if (!u) return res.status(404).send(page('QR ไม่ถูกต้อง', { html: '<section class="card"><h1>QR นี้ใช้ไม่ได้</h1></section>' }));
+  const day = bangkokDate();
+  if (data.attendance.some(a => a.userId === u.id && a.day === day)) return res.send(page('เช็คชื่อแล้ว', { html: `<section class="card"><h1>เช็คชื่อแล้ววันนี้</h1><p><b>${esc(u.name)}</b> ได้เช็คชื่อของวันนี้แล้ว</p><a class="btn" href="/">กลับหน้าแรก</a></section>` }));
+  try {
+    await appendAttendance(u);
+    data.attendance.push({ id: crypto.randomUUID(), userId: u.id, username: u.username, name: u.name, day, time: new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' }), createdAt: new Date().toISOString() });
+    saveData();
+    res.send(page('เช็คชื่อสำเร็จ', { html: `<section class="card"><h1>เช็คชื่อสำเร็จ ✓</h1><p>บันทึกชื่อ <b>${esc(u.name)}</b> ลง Google Sheets แล้ว</p></section>` }));
+  } catch (e) { console.error('Attendance append failed:', e.message); res.status(502).send(page('บันทึกไม่สำเร็จ', { html: '<section class="card"><h1>บันทึกไม่สำเร็จ</h1><p>เชื่อมต่อชีตไม่ได้ กรุณาแจ้งผู้จัดงาน</p></section>' })); }
+});
 app.post('/logout', (req, res) => req.session.destroy(() => res.redirect('/login')));
 app.listen(PORT, () => console.log(`QR check-in ready at ${BASE_URL}`));

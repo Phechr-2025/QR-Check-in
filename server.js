@@ -1,443 +1,122 @@
-import 'dotenv/config';
-import express from 'express';
-import helmet from 'helmet';
-import session from 'express-session';
-import { rateLimit } from 'express-rate-limit';
-import QRCode from 'qrcode';
-import crypto from 'node:crypto';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { readDb, updateDb } from './lib/store.js';
-import { validateBoundaryPoints, isPointInPolygon, distanceToPolygonEdgeMeters } from './lib/geofence.js';
-import {
-  appendAttendance,
-  makeAttendanceMessage,
-  sendNotification,
-  testNotification,
-  testSheets,
-} from './lib/integrations.js';
+require('dotenv').config();
+const express = require('express');
+const session = require('express-session');
+const helmet = require('helmet');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { google } = require('googleapis');
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
-const isProduction = process.env.NODE_ENV === 'production';
-app.set('trust proxy', 1);
+const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const DATA_FILE = path.resolve(process.env.DATA_FILE || './data.json');
+const required = ['SESSION_SECRET', 'ADMIN_USERNAME', 'ADMIN_PASSWORD', 'GOOGLE_SHEET_ID'];
+const missing = required.filter(k => !process.env[k]);
+if (missing.length) throw new Error(`กรุณาตั้งค่าใน .env: ${missing.join(', ')}`);
 
-const defaultSettings = {
-  schoolName: 'ระบบเช็กชื่อเข้าเรียน',
-  baseUrl: '',
-  boundaryPoints: [],
-  maxAccuracyMeters: 100,
-  spreadsheetId: '',
-  sheetName: 'Attendance',
-  notifyProvider: 'none',
-  telegramBotToken: '',
-  telegramChatId: '',
-  lineChannelAccessToken: '',
-  lineChannelSecret: '',
-  lineTargetId: '',
-};
+app.use(helmet({ contentSecurityPolicy: { directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), "script-src": ["'self'", "https://cdn.jsdelivr.net"], "style-src": ["'self'", "'unsafe-inline'"], "img-src": ["'self'", "data:"] } } }));
+app.use(express.urlencoded({ extended: false, limit: '20kb' }));
+app.use(session({ secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false, cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 } }));
 
-let settings = { ...defaultSettings };
-let settingsQueue = Promise.resolve();
-const studentLocks = new Map();
-
-async function loadSettings() {
-  try {
-    const text = await import('node:fs/promises').then(({ readFile }) => readFile(path.join(__dirname, 'data', 'settings.json'), 'utf8'));
-    settings = { ...defaultSettings, ...JSON.parse(text) };
-  } catch (error) {
-    if (error.code !== 'ENOENT') console.error('อ่าน settings.json ไม่สำเร็จ:', error.message);
-  }
+function loadData() {
+  try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; return { users: [] }; }
+}
+let data = loadData();
+function saveData() {
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  const tmp = `${DATA_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, DATA_FILE);
+}
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  return `${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`;
+}
+function verifyPassword(password, encoded) {
+  const [salt, hex] = (encoded || '').split(':');
+  if (!salt || !hex) return false;
+  const actual = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(hex, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+function tokenFor(user) {
+  const payload = Buffer.from(user.id).toString('base64url');
+  const sig = crypto.createHmac('sha256', process.env.SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+function getUserByToken(token) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const expected = crypto.createHmac('sha256', process.env.SESSION_SECRET).update(parts[0]).digest();
+  let got;
+  try { got = Buffer.from(parts[1], 'base64url'); } catch { return null; }
+  if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) return null;
+  let id;
+  try { id = Buffer.from(parts[0], 'base64url').toString(); } catch { return null; }
+  return data.users.find(u => u.id === id && u.active) || null;
+}
+function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
+function page(title, body) {
+  return `<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>
+  *{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f3f6fb;color:#192337;margin:0}header{background:#fff;border-bottom:1px solid #e1e7f0;padding:16px max(20px,calc((100% - 960px)/2));display:flex;justify-content:space-between;align-items:center}main{max-width:960px;margin:36px auto;padding:0 18px}.card{background:white;border:1px solid #e1e7f0;border-radius:16px;padding:24px;margin:16px 0;box-shadow:0 5px 20px #1e365008}h1{font-size:26px;margin:0 0 8px}h2{font-size:19px;margin-top:0}p{color:#59667a;line-height:1.55}label{display:block;margin:12px 0 5px;font-weight:600}input{font:inherit;padding:11px 12px;border:1px solid #cbd5e1;border-radius:9px;width:100%;max-width:440px}button,.btn{font:inherit;border:0;border-radius:9px;background:#185adb;color:#fff;padding:10px 16px;cursor:pointer;text-decoration:none;display:inline-block;margin-top:14px}button.secondary,.btn.secondary{background:#edf2fa;color:#23344f}button.danger{background:#b42318}form.inline{display:inline}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #e9edf3;vertical-align:top}th{color:#59667a;font-size:13px}.notice{padding:12px 14px;background:#fff4d6;border-radius:9px;color:#674d00}.error{background:#feeceb;color:#9d261d}.success{background:#e8f7ed;color:#126132}.qr{text-align:center}.qr img{width:240px;height:240px}small{color:#657187}nav{display:flex;gap:12px;align-items:center}.muted{color:#718096}@media(max-width:650px){table{font-size:13px}th,td{padding:8px 4px}.card{padding:18px}header{padding:14px 18px}}
+  </style><header><strong>เช็คชื่อด้วย QR</strong><nav>${body.nav || ''}</nav></header><main>${body.html}</main></html>`;
+}
+const adminNav = '<a class="btn secondary" href="/admin">หลังบ้าน</a><form class="inline" method="post" action="/logout"><button class="secondary">ออกจากระบบ</button></form>';
+function adminOnly(req, res, next) { if (!req.session.admin) return res.redirect('/admin/login'); next(); }
+function loginOnly(req, res, next) { if (!req.session.userId) return res.redirect('/login'); next(); }
+let sheets;
+function getSheets() {
+  if (sheets) return sheets;
+  let auth;
+  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+  if (raw && raw.trim().startsWith('{')) auth = new google.auth.GoogleAuth({ credentials: JSON.parse(raw), scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
+  else auth = new google.auth.GoogleAuth({ keyFile: path.resolve(raw || './service-account.json'), scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
+  sheets = google.sheets({ version: 'v4', auth });
+  return sheets;
+}
+async function appendAttendance(user) {
+  const api = getSheets();
+  const response = await api.spreadsheets.values.append({ spreadsheetId: process.env.GOOGLE_SHEET_ID, range: 'Attendance!A:D', valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS', requestBody: { values: [[new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Bangkok' }), user.id, user.name, 'เช็คชื่อแล้ว']] } });
+  return response.data;
 }
 
-async function saveSettings(nextSettings) {
-  const task = settingsQueue.then(async () => {
-    const fs = await import('node:fs/promises');
-    const file = path.join(__dirname, 'data', 'settings.json');
-    const temp = `${file}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(nextSettings, null, 2), { mode: 0o600 });
-    await fs.rename(temp, file);
-    settings = nextSettings;
-  });
-  settingsQueue = task.catch(() => {});
-  return task;
-}
-
-function safeSettings() {
-  return {
-    schoolName: settings.schoolName,
-    baseUrl: settings.baseUrl,
-    boundaryPoints: settings.boundaryPoints || [],
-    maxAccuracyMeters: settings.maxAccuracyMeters,
-    spreadsheetId: settings.spreadsheetId,
-    sheetName: settings.sheetName,
-    notifyProvider: settings.notifyProvider,
-    hasTelegramBotToken: Boolean(settings.telegramBotToken),
-    hasTelegramChatId: Boolean(settings.telegramChatId),
-    hasLineChannelAccessToken: Boolean(settings.lineChannelAccessToken),
-    hasLineChannelSecret: Boolean(settings.lineChannelSecret),
-    hasLineTargetId: Boolean(settings.lineTargetId),
-  };
-}
-
-function requireAdmin(req, res, next) {
-  if (req.session?.isAdmin) return next();
-  return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบผู้ดูแลก่อน' });
-}
-
-function constantTimeEqual(a, b) {
-  const left = Buffer.from(String(a));
-  const right = Buffer.from(String(b));
-  return left.length === right.length && crypto.timingSafeEqual(left, right);
-}
-
-function localDateTime(date = new Date()) {
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Bangkok',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hourCycle: 'h23',
-  }).format(date);
-}
-
-
-function getBaseUrl(req) {
-  const configured = String(settings.baseUrl || '').trim().replace(/\/$/, '');
-  if (configured) return configured;
-  return `${req.protocol}://${req.get('host')}`;
-}
-
-function withStudentLock(key, action) {
-  const previous = studentLocks.get(key) || Promise.resolve();
-  const current = previous.catch(() => {}).then(action);
-  studentLocks.set(key, current);
-  return current.finally(() => {
-    if (studentLocks.get(key) === current) studentLocks.delete(key);
-  });
-}
-
-app.use(helmet({
-  contentSecurityPolicy: {
-    directives: {
-      defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", 'https://unpkg.com'],
-      styleSrc: ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
-      imgSrc: ["'self'", 'data:', 'blob:', 'https://api.maptiler.com', 'https://tiles.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
-      connectSrc: ["'self'", 'https://unpkg.com', 'https://api.maptiler.com', 'https://tiles.openfreemap.org', 'https://*.openfreemap.org', 'https://a.tile.openstreetmap.fr'],
-      fontSrc: ["'self'", 'data:', 'https://tiles.openfreemap.org', 'https://*.openfreemap.org'],
-      workerSrc: ["'self'", 'blob:'],
-      objectSrc: ["'none'"],
-      frameAncestors: ["'none'"],
-      ...(isProduction ? { upgradeInsecureRequests: [] } : {}),
-    },
-  },
-}));
-app.use(express.json({ limit: '30kb', verify: (req, _res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
-app.use(session({
-  name: 'qr_attendance_admin',
-  secret: process.env.SESSION_SECRET || 'development-only-change-this-session-secret',
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    sameSite: 'strict',
-    secure: isProduction,
-    maxAge: 8 * 60 * 60 * 1000,
-  },
-}));
-app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: isProduction ? '1h' : 0 }));
-
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false });
-const checkinLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false });
-
-app.get('/', (_req, res) => res.redirect('/admin'));
-app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
-app.get('/checkin', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'checkin.html')));
-app.get('/health', (_req, res) => res.json({ ok: true }));
-
-app.get('/api/public-config', (_req, res) => {
-  res.json({
-    schoolName: settings.schoolName || defaultSettings.schoolName,
-    mapTilerApiKey: process.env.MAPTILER_API_KEY || '',
-  });
+app.get('/', (req, res) => res.redirect(req.session.admin ? '/admin' : req.session.userId ? '/me' : '/login'));
+app.get('/admin/login', (req, res) => res.send(page('เข้าสู่ระบบผู้ดูแล', { html: `<section class="card"><h1>เข้าสู่ระบบผู้ดูแล</h1><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form></section>` })));
+app.post('/admin/login', (req, res) => {
+  const supplied = crypto.createHash('sha256').update(String(req.body.password || '')).digest();
+  const configured = crypto.createHash('sha256').update(String(process.env.ADMIN_PASSWORD)).digest();
+  if (req.body.username !== process.env.ADMIN_USERNAME || !crypto.timingSafeEqual(supplied, configured)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/admin/login">ลองอีกครั้ง</a></section>' }));
+  req.session.admin = true; res.redirect('/admin');
 });
-
-app.post('/api/admin/login', loginLimiter, (req, res) => {
-  const password = String(req.body?.password || '');
-  const configuredPassword = process.env.ADMIN_PASSWORD || '';
-  if (!configuredPassword || configuredPassword === 'change-this-to-a-long-unique-password') {
-    return res.status(503).json({ error: 'ผู้ดูแลยังไม่ได้ตั้ง ADMIN_PASSWORD ในไฟล์ .env' });
-  }
-  if (!constantTimeEqual(password, configuredPassword)) {
-    return res.status(401).json({ error: 'รหัสผ่านไม่ถูกต้อง' });
-  }
-  req.session.isAdmin = true;
-  return res.json({ ok: true });
+app.get('/admin', adminOnly, (req, res) => {
+  const rows = data.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${u.active ? 'ใช้งาน' : 'ปิดใช้งาน'}</td><td><a href="/admin/qr/${encodeURIComponent(u.id)}">ดู QR</a> · <form class="inline" method="post" action="/admin/toggle/${encodeURIComponent(u.id)}"><button class="secondary">${u.active ? 'ปิดบัญชี' : 'เปิดบัญชี'}</button></form> <form class="inline" method="post" action="/admin/delete/${encodeURIComponent(u.id)}" onsubmit="return confirm('ลบบัญชีนี้?')"><button class="danger">ลบ</button></form></td></tr>`).join('');
+  const html = `<section class="card"><h1>จัดการผู้เข้าร่วม</h1><p>สร้างบัญชีและ QR สำหรับให้ผู้เข้าร่วมเช็คชื่อ</p><form method="post" action="/admin/users"><label>ชื่อที่จะแสดงในชีต</label><input name="name" required maxlength="100"><label>ชื่อผู้ใช้</label><input name="username" required maxlength="60" autocomplete="off"><label>รหัสผ่าน</label><input name="password" type="password" required minlength="8" autocomplete="new-password"><button>เพิ่มผู้เข้าร่วม</button></form></section><section class="card"><h2>บัญชีทั้งหมด (${data.users.length})</h2>${rows ? `<table><thead><tr><th>ชื่อ</th><th>ผู้ใช้</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>ยังไม่มีผู้เข้าร่วม</p>'}</section><section class="card"><h2>ตั้งค่า Google Sheets</h2><p>แชร์ชีตให้ Service Account ด้วยสิทธิ์ Editor และสร้างแท็บชื่อ <b>Attendance</b> (คอลัมน์ A: เวลา, B: รหัส, C: ชื่อ, D: สถานะ)</p><form method="post" action="/admin/sheet"><button class="secondary">สร้างหัวตาราง / ตรวจการเชื่อมต่อ</button></form></section>`;
+  res.send(page('หลังบ้าน', { html, nav: adminNav }));
 });
-
-app.post('/api/admin/logout', requireAdmin, (req, res) => {
-  req.session.destroy(() => res.json({ ok: true }));
+app.post('/admin/users', adminOnly, (req, res) => {
+  const name = String(req.body.name || '').trim(), username = String(req.body.username || '').trim().toLowerCase(), password = String(req.body.password || '');
+  if (!name || !/^[a-zA-Z0-9_.-]{3,60}$/.test(username) || password.length < 8) return res.status(400).send(page('ข้อมูลไม่ถูกต้อง', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้ต้องมี 3–60 ตัวอักษร (อังกฤษ/ตัวเลข/._-) และรหัสผ่านอย่างน้อย 8 ตัว</p><a href="/admin">กลับ</a></section>', nav: adminNav }));
+  if (data.users.some(u => u.username === username)) return res.status(409).send(page('ชื่อซ้ำ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้นี้มีแล้ว</p><a href="/admin">กลับ</a></section>', nav: adminNav }));
+  data.users.push({ id: crypto.randomUUID(), name, username, passwordHash: hashPassword(password), active: true, createdAt: new Date().toISOString() }); saveData(); res.redirect('/admin');
 });
-
-app.get('/api/admin/dashboard', requireAdmin, async (_req, res, next) => {
-  try {
-    const db = await readDb();
-    const activeSessions = db.sessions
-      .filter((item) => item.status === 'active' && item.expiresAt > Date.now())
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .map(({ tokenHash, ...rest }) => rest);
-    res.json({
-      settings: safeSettings(),
-      activeSessions,
-      recentAttendance: db.attendance.slice(-25).reverse(),
-      lineTargets: (db.lineTargets || []).slice().reverse(),
-      attendanceCount: db.attendance.length,
-    });
-  } catch (error) { next(error); }
+app.post('/admin/toggle/:id', adminOnly, (req, res) => { const u = data.users.find(x => x.id === req.params.id); if (u) u.active = !u.active; saveData(); res.redirect('/admin'); });
+app.post('/admin/delete/:id', adminOnly, (req, res) => { data.users = data.users.filter(x => x.id !== req.params.id); saveData(); res.redirect('/admin'); });
+app.get('/admin/qr/:id', adminOnly, async (req, res) => {
+  const u = data.users.find(x => x.id === req.params.id); if (!u) return res.sendStatus(404);
+  const token = tokenFor(u), link = `${BASE_URL}/checkin/${token}`;
+  const qr = await require('qrcode').toDataURL(link, { margin: 2, width: 320 });
+  res.send(page(`QR ${u.name}`, { nav: adminNav, html: `<section class="card qr"><h1>QR สำหรับ ${esc(u.name)}</h1><p>ให้ผู้เข้าร่วมล็อกอินแล้วเปิดหน้านี้ หรือสแกน QR เพื่อไปหน้าเช็คชื่อ</p><img src="${qr}" alt="QR เช็คชื่อ"><p><a class="btn" href="${link}">เปิดหน้าเช็คชื่อ</a></p><small>เก็บ QR นี้ไว้กับผู้เข้าร่วม อย่าเผยแพร่สาธารณะ</small></section>` }));
 });
-
-app.post('/api/admin/settings', requireAdmin, async (req, res, next) => {
-  try {
-    const body = req.body || {};
-    const nextSettings = { ...settings };
-    const textFields = ['schoolName', 'baseUrl', 'spreadsheetId', 'sheetName', 'notifyProvider'];
-    for (const field of textFields) {
-      if (body[field] !== undefined) nextSettings[field] = String(body[field]).trim().slice(0, 500);
-    }
-    if (body.boundaryPoints !== undefined) {
-      const result = validateBoundaryPoints(body.boundaryPoints);
-      if (!result.ok) return res.status(400).json({ error: result.error });
-      nextSettings.boundaryPoints = result.points;
-    }
-    for (const [field, min, max] of [['maxAccuracyMeters', 10, 1000]]) {
-      if (body[field] !== undefined) {
-        const value = Number(body[field]);
-        if (!Number.isFinite(value) || value < min || value > max) {
-          return res.status(400).json({ error: `${field} ต้องอยู่ระหว่าง ${min} ถึง ${max}` });
-        }
-        nextSettings[field] = value;
-      }
-    }
-    if (!['none', 'telegram', 'line'].includes(nextSettings.notifyProvider)) {
-      return res.status(400).json({ error: 'เลือกช่องทางแจ้งเตือนไม่ถูกต้อง' });
-    }
-    for (const field of ['telegramBotToken', 'telegramChatId', 'lineChannelAccessToken', 'lineChannelSecret', 'lineTargetId']) {
-      if (body[field] !== undefined && String(body[field]).trim()) nextSettings[field] = String(body[field]).trim();
-    }
-    await saveSettings(nextSettings);
-    res.json({ ok: true, settings: safeSettings() });
-  } catch (error) { next(error); }
+app.post('/admin/sheet', adminOnly, async (req, res) => {
+  try { const api = getSheets(); await api.spreadsheets.values.update({ spreadsheetId: process.env.GOOGLE_SHEET_ID, range: 'Attendance!A1:D1', valueInputOption: 'RAW', requestBody: { values: [['เวลา (ไทย)', 'รหัสผู้เข้าร่วม', 'ชื่อ', 'สถานะ']] } }); res.send(page('เชื่อมต่อแล้ว', { nav: adminNav, html: '<section class="card"><p class="notice success">เชื่อมต่อชีตสำเร็จ และเตรียมหัวตารางแล้ว</p><a href="/admin">กลับหลังบ้าน</a></section>' })); }
+  catch (e) { console.error('Sheets setup failed:', e.message); res.status(502).send(page('เชื่อมต่อชีตไม่สำเร็จ', { nav: adminNav, html: '<section class="card"><p class="notice error">เชื่อมต่อไม่สำเร็จ ตรวจ GOOGLE_SHEET_ID, service-account.json และสิทธิ์แชร์ชีต แล้วลองใหม่</p><a href="/admin">กลับ</a></section>' })); }
 });
-
-app.post('/api/admin/test-sheets', requireAdmin, async (_req, res) => {
-  try {
-    const title = await testSheets(settings);
-    res.json({ ok: true, message: `เชื่อมต่อ Google Sheets สำเร็จ: ${title}` });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-});
-
-app.post('/api/admin/test-notification', requireAdmin, async (_req, res) => {
-  try {
-    await testNotification(settings);
-    res.json({ ok: true, message: 'ส่งข้อความทดสอบสำเร็จ' });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-});
-
-// LINE Messaging API webhook: verify the signature and remember recent user/group IDs.
-app.post('/api/line/webhook', async (req, res) => {
-  try {
-    if (!settings.lineChannelSecret || !req.rawBody) return res.sendStatus(401);
-    const received = req.get('x-line-signature') || '';
-    const expected = crypto.createHmac('sha256', settings.lineChannelSecret).update(req.rawBody).digest('base64');
-    const receivedBuffer = Buffer.from(received);
-    const expectedBuffer = Buffer.from(expected);
-    if (receivedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(receivedBuffer, expectedBuffer)) return res.sendStatus(401);
-
-    const events = Array.isArray(req.body?.events) ? req.body.events : [];
-    const found = [];
-    for (const event of events) {
-      const source = event?.source || {};
-      const targetId = source.groupId || source.roomId || source.userId;
-      if (targetId) found.push({
-        id: String(targetId),
-        type: source.groupId ? 'group' : source.roomId ? 'room' : 'user',
-        receivedAt: Date.now(),
-      });
-    }
-    if (found.length) {
-      await updateDb((db) => {
-        db.lineTargets ||= [];
-        for (const target of found) {
-          db.lineTargets = [target, ...db.lineTargets.filter((item) => item.id !== target.id)].slice(0, 30);
-        }
-      });
-    }
-    res.sendStatus(200);
-  } catch (error) {
-    console.error('LINE webhook error:', error.message);
-    res.sendStatus(500);
-  }
-});
-
-app.post('/api/admin/sessions', requireAdmin, async (req, res, next) => {
-  try {
-    const subject = String(req.body?.subject || '').trim().slice(0, 100);
-    const room = String(req.body?.room || '').trim().slice(0, 60);
-    const expiresMinutes = Number(req.body?.expiresMinutes || 10);
-    if (!subject) return res.status(400).json({ error: 'กรุณากรอกชื่อวิชาหรือกิจกรรม' });
-    if (!Number.isInteger(expiresMinutes) || expiresMinutes < 1 || expiresMinutes > 180) {
-      return res.status(400).json({ error: 'เวลาหมดอายุ QR ต้องอยู่ระหว่าง 1–180 นาที' });
-    }
-    if (!Array.isArray(settings.boundaryPoints) || settings.boundaryPoints.length < 3) {
-      return res.status(400).json({ error: 'กรุณากำหนดขอบเขตบนแผนที่อย่างน้อย 3 จุดก่อนสร้าง QR' });
-    }
-    const now = Date.now();
-    const token = crypto.randomBytes(24).toString('base64url');
-    const item = {
-      id: crypto.randomUUID(),
-      tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
-      subject,
-      room,
-      status: 'active',
-      createdAt: now,
-      expiresAt: now + expiresMinutes * 60 * 1000,
-    };
-    await updateDb((db) => {
-      db.sessions.push(item);
-      db.sessions = db.sessions.slice(-100);
-    });
-    const url = `${getBaseUrl(req)}/checkin?token=${encodeURIComponent(token)}`;
-    const qrImage = await QRCode.toDataURL(url, { errorCorrectionLevel: 'M', margin: 2, width: 420, color: { dark: '#101828', light: '#FFFFFF' } });
-    res.json({ session: { ...item, tokenHash: undefined }, checkinUrl: url, qrImage });
-  } catch (error) { next(error); }
-});
-
-app.post('/api/admin/sessions/:id/end', requireAdmin, async (req, res, next) => {
-  try {
-    await updateDb((db) => {
-      const item = db.sessions.find((sessionItem) => sessionItem.id === req.params.id);
-      if (item) item.status = 'ended';
-    });
-    res.json({ ok: true });
-  } catch (error) { next(error); }
-});
-
-app.get('/api/session/:token', async (req, res) => {
-  const tokenHash = crypto.createHash('sha256').update(String(req.params.token)).digest('hex');
-  const db = await readDb();
-  const item = db.sessions.find((sessionItem) => sessionItem.tokenHash === tokenHash);
-  if (!item || item.status !== 'active' || item.expiresAt <= Date.now()) {
-    return res.status(404).json({ error: 'QR นี้หมดอายุหรือถูกปิดแล้ว กรุณาขอ QR ใหม่จากครู' });
-  }
-  res.json({
-    schoolName: settings.schoolName,
-    subject: item.subject,
-    room: item.room,
-    expiresAt: item.expiresAt,
-  });
-});
-
-app.post('/api/checkin', checkinLimiter, async (req, res) => {
-  try {
-    const token = String(req.body?.token || '');
-    const studentId = String(req.body?.studentId || '').trim();
-    const studentName = String(req.body?.studentName || '').trim();
-    const lat = Number(req.body?.lat);
-    const lng = Number(req.body?.lng);
-    const accuracy = Number(req.body?.accuracy);
-
-    if (!token || token.length > 200) return res.status(400).json({ error: 'QR Code ไม่ถูกต้อง' });
-    if (!studentId || studentId.length > 40) return res.status(400).json({ error: 'กรุณากรอกรหัสนักเรียนให้ถูกต้อง' });
-    if (!studentName || studentName.length > 120) return res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล' });
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      return res.status(400).json({ error: 'ไม่สามารถอ่านพิกัด GPS ได้ กรุณาอนุญาตการเข้าถึงตำแหน่งแล้วลองอีกครั้ง' });
-    }
-    if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > 5000) {
-      return res.status(400).json({ error: 'ค่าความแม่นยำ GPS ไม่ถูกต้อง' });
-    }
-    if (!Array.isArray(settings.boundaryPoints) || settings.boundaryPoints.length < 3) return res.status(503).json({ error: 'ผู้ดูแลยังไม่ได้กำหนดขอบเขตเช็กชื่อบนแผนที่' });
-
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const db = await readDb();
-    const sessionItem = db.sessions.find((item) => item.tokenHash === tokenHash);
-    if (!sessionItem || sessionItem.status !== 'active' || sessionItem.expiresAt <= Date.now()) {
-      return res.status(410).json({ error: 'QR นี้หมดอายุหรือถูกปิดแล้ว กรุณาขอ QR ใหม่จากครู' });
-    }
-
-    if (accuracy > Number(settings.maxAccuracyMeters)) {
-      return res.status(403).json({ error: `GPS ยังไม่แม่นยำพอ (±${Math.round(accuracy)} เมตร) กรุณาเปิดตำแหน่งที่แม่นยำแล้วลองใหม่` });
-    }
-    if (!isPointInPolygon(lat, lng, settings.boundaryPoints)) {
-      return res.status(403).json({ error: 'คุณอยู่นอกขอบเขตพื้นที่เช็กชื่อที่ครูกำหนด กรุณาเข้ามาภายในพื้นที่แล้วลองอีกครั้ง' });
-    }
-    const boundaryDistanceMeters = distanceToPolygonEdgeMeters(lat, lng, settings.boundaryPoints);
-
-    const dedupeKey = `${sessionItem.id}:${studentId.toLowerCase()}`;
-    const result = await withStudentLock(dedupeKey, async () => {
-      const latestDb = await readDb();
-      const unexpiredCheckins = latestDb.checkins || {};
-      if (unexpiredCheckins[dedupeKey] || latestDb.attendance.some((item) => item.dedupeKey === dedupeKey)) {
-        return { duplicate: true };
-      }
-
-      const record = {
-        id: crypto.randomUUID(),
-        dedupeKey,
-        sessionId: sessionItem.id,
-        subject: sessionItem.subject,
-        room: sessionItem.room,
-        studentId,
-        studentName,
-        localTime: localDateTime(),
-        boundaryDistanceMeters,
-        accuracyMeters: accuracy,
-      };
-
-      await appendAttendance(settings, record);
-      await updateDb((mutableDb) => {
-        mutableDb.attendance.push(record);
-        mutableDb.attendance = mutableDb.attendance.slice(-3000);
-        mutableDb.checkins ||= {};
-        for (const [key, expiresAt] of Object.entries(mutableDb.checkins)) {
-          if (Number(expiresAt) <= Date.now()) delete mutableDb.checkins[key];
-        }
-        mutableDb.checkins[dedupeKey] = sessionItem.expiresAt;
-      });
-
-      let notificationError = '';
-      try {
-        await sendNotification(settings, makeAttendanceMessage(settings, record));
-      } catch (error) {
-        notificationError = error.message;
-        console.error('ส่งแจ้งเตือนไม่สำเร็จ:', error.message);
-      }
-      return { record, notificationError };
-    });
-
-    if (result.duplicate) return res.status(409).json({ error: 'รหัสนักเรียนนี้เช็กชื่อในคาบนี้แล้ว' });
-    return res.json({
-      ok: true,
-      message: 'เช็กชื่อสำเร็จ บันทึกลง Google Sheets แล้ว',
-      localTime: result.record.localTime,
-      notificationWarning: result.notificationError || undefined,
-    });
-  } catch (error) {
-    console.error('Check-in error:', error);
-    return res.status(500).json({ error: error.message || 'ระบบขัดข้อง กรุณาลองใหม่อีกครั้ง' });
-  }
-});
-
-app.use((error, _req, res, _next) => {
-  console.error(error);
-  res.status(500).json({ error: 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์ กรุณาตรวจสอบการตั้งค่าและลองใหม่' });
-});
-
-await loadSettings();
-if (!process.env.ADMIN_PASSWORD) console.warn('คำเตือน: ยังไม่ได้ตั้ง ADMIN_PASSWORD ใน .env');
-if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.includes('change-this')) console.warn('คำเตือน: กรุณาเปลี่ยน SESSION_SECRET ก่อนใช้งานจริง');
-app.listen(PORT, () => console.log(`QR Attendance is running at http://localhost:${PORT}`));
+app.get('/login', (req, res) => res.send(page('เข้าสู่ระบบผู้เข้าร่วม', { html: `<section class="card"><h1>เข้าสู่ระบบผู้เข้าร่วม</h1><p>เข้าสู่ระบบเพื่อเปิด QR เช็คชื่อของคุณ</p><form method="post"><label>ชื่อผู้ใช้</label><input name="username" required autocomplete="username"><label>รหัสผ่าน</label><input name="password" type="password" required autocomplete="current-password"><button>เข้าสู่ระบบ</button></form><p><a href="/admin/login">เข้าสู่ระบบผู้ดูแล</a></p></section>` })));
+app.post('/login', (req, res) => { const u = data.users.find(x => x.username === String(req.body.username || '').trim().toLowerCase() && x.active); if (!u || !verifyPassword(String(req.body.password || ''), u.passwordHash)) return res.status(401).send(page('เข้าสู่ระบบ', { html: '<section class="card"><p class="notice error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p><a href="/login">ลองอีกครั้ง</a></section>' })); req.session.userId = u.id; res.redirect('/me'); });
+app.get('/me', loginOnly, async (req, res) => { const u = data.users.find(x => x.id === req.session.userId && x.active); if (!u) { req.session.destroy(() => res.redirect('/login')); return; } const link = `${BASE_URL}/checkin/${tokenFor(u)}`; const qr = await require('qrcode').toDataURL(link, { margin: 2, width: 320 }); res.send(page('QR เช็คชื่อของฉัน', { nav: '<form class="inline" method="post" action="/logout"><button class="secondary">ออกจากระบบ</button></form>', html: `<section class="card qr"><h1>สวัสดี ${esc(u.name)}</h1><p>แสดง QR นี้ให้ผู้จัดงานสแกน หรือใช้กล้องมือถือสแกน QR ของคุณ</p><img src="${qr}" alt="QR เช็คชื่อของฉัน"><p><a class="btn" href="${link}">เช็คชื่อจากอุปกรณ์นี้</a></p></section>` })); });
+app.get('/checkin/:token', (req, res) => { const u = getUserByToken(req.params.token); if (!u) return res.status(404).send(page('QR ไม่ถูกต้อง', { html: '<section class="card"><h1>QR นี้ใช้ไม่ได้</h1><p>บัญชีอาจถูกปิด หรือ QR ไม่ถูกต้อง กรุณาติดต่อผู้จัดงาน</p></section>' })); res.send(page('ยืนยันเช็คชื่อ', { html: `<section class="card"><h1>ยืนยันเช็คชื่อ</h1><p>กำลังเช็คชื่อให้ <b>${esc(u.name)}</b></p><form method="post"><button>ยืนยันเช็คชื่อ</button></form></section>` })); });
+app.post('/checkin/:token', async (req, res) => { const u = getUserByToken(req.params.token); if (!u) return res.status(404).send(page('QR ไม่ถูกต้อง', { html: '<section class="card"><h1>QR นี้ใช้ไม่ได้</h1></section>' })); try { await appendAttendance(u); res.send(page('เช็คชื่อสำเร็จ', { html: `<section class="card"><h1>เช็คชื่อสำเร็จ ✓</h1><p>บันทึกชื่อ <b>${esc(u.name)}</b> ลง Google Sheets แล้ว</p></section>` })); } catch (e) { console.error('Attendance append failed:', e.message); res.status(502).send(page('บันทึกไม่สำเร็จ', { html: '<section class="card"><h1>บันทึกไม่สำเร็จ</h1><p>เชื่อมต่อชีตไม่ได้ กรุณาแจ้งผู้จัดงาน</p></section>' })); } });
+app.post('/logout', (req, res) => req.session.destroy(() => res.redirect('/login')));
+app.listen(PORT, () => console.log(`QR check-in ready at ${BASE_URL}`));

@@ -119,7 +119,7 @@ app.get('/admin', adminOnly, (req, res) => {
 });
 app.get('/admin/forms', adminOnly, (req, res) => {
   const forms = data.forms.slice().reverse();
-  const rows = forms.map(f => { const count = data.attendance.filter(a => a.formId === f.id).length; return `<tr><td><b>${esc(f.title)}</b><br><small>${esc(f.createdLabel || '')}</small></td><td>${f.active ? '<span class="notice success">เปิดรับ</span>' : '<span class="notice">ปิดแล้ว</span>'}</td><td>${count}</td><td><a href="/admin/forms/${f.id}">ดู / แชร์ QR</a> · <form class="inline" method="post" action="/admin/forms/${f.id}/toggle"><button class="secondary">${f.active ? 'ปิดฟอร์ม' : 'เปิดฟอร์ม'}</button></form></td></tr>`; }).join('');
+  const rows = forms.map(f => { const count = data.attendance.filter(a => a.formId === f.id).length; return `<tr><td><b>${esc(f.title)}</b><br><small>${esc(f.createdLabel || '')}</small></td><td>${f.active ? '<span class="notice success">เปิดรับ</span>' : '<span class="notice">ปิดแล้ว</span>'}</td><td>${count}</td><td><a href="/admin/forms/${f.id}">ดู / แชร์ QR</a> · <form class="inline" method="post" action="/admin/forms/${f.id}/toggle"><button class="secondary">${f.active ? 'ปิดฟอร์ม' : 'เปิดฟอร์ม'}</button></form> <form class="inline" method="post" action="/admin/forms/${f.id}/delete"><button class="danger">ลบฟอร์ม</button></form></td></tr>`; }).join('');
   res.send(page('ฟอร์มและ QR', `<section class="card"><h1>ฟอร์มและ QR</h1><p>สร้างฟอร์มเฉพาะกิจ แล้วส่งภาพ QR หรือลิงก์ให้ผู้กรอก</p><a class="btn" href="/admin/forms/new">＋ สร้างฟอร์ม</a></section><section class="card"><h2>ฟอร์มทั้งหมด</h2>${rows ? `<div style="overflow:auto"><table><thead><tr><th>ชื่อฟอร์ม</th><th>สถานะ</th><th>คำตอบ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p>ยังไม่มีฟอร์ม</p>'}</section>`, adminNav()));
 });
 app.get('/admin/forms/new', adminOnly, (req, res) => {
@@ -162,6 +162,13 @@ app.get('/admin/forms/:id/qr.png', adminOnly, async (req, res) => {
   res.type('png').set('Content-Disposition', 'attachment; filename="qr-checkin.png"').send(png);
 });
 app.post('/admin/forms/:id/toggle', adminOnly, (req, res) => { const form = data.forms.find(f => f.id === req.params.id); if (form) form.active = !form.active; saveData(); res.redirect(`/admin/forms/${req.params.id}`); });
+app.post('/admin/forms/:id/delete', adminOnly, (req, res) => {
+  const form = data.forms.find(f => f.id === req.params.id); if (!form) return res.redirect('/admin/forms');
+  if (req.body.confirmDelete !== 'yes') {
+    return res.send(page('ยืนยันการลบฟอร์ม', `<section class="card"><h1>ยืนยันการลบฟอร์ม</h1><p>ต้องการลบฟอร์ม <b>${esc(form.title)}</b> ใช่ไหม</p><p class="notice">QR และลิงก์ของฟอร์มนี้จะเปิดไม่ได้อีก รายชื่อที่บันทึกไว้แล้วจะยังอยู่ในประวัติและ Google Sheets</p><form method="post"><input type="hidden" name="confirmDelete" value="yes"><button class="danger">ยืนยันลบฟอร์ม</button> <a class="btn secondary" href="/admin/forms">ยกเลิก</a></form></section>`, adminNav()));
+  }
+  data.forms = data.forms.filter(f => f.id !== form.id); saveData(); res.redirect('/admin/forms');
+});
 app.get('/admin/attendance', adminOnly, (req, res) => {
   const day = String(req.query.day || ''); const formId = String(req.query.form || '');
   const items = data.attendance.filter(a => (!day || a.day === day) && (!formId || a.formId === formId)).slice().reverse();
